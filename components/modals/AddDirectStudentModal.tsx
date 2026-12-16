@@ -27,6 +27,7 @@ import {
   type DirectStudentInput,
 } from "@/lib/validations/super-admin-student";
 import { generatePassword } from "@/lib/razorpay";
+import { toast } from "@/lib/toast";
 
 interface AddDirectStudentModalProps {
   isOpen: boolean;
@@ -60,26 +61,16 @@ export function AddDirectStudentModal({ isOpen, onClose, onSuccess }: AddDirectS
   const { data: courses = [] } = useQuery<CourseOption[]>({
     queryKey: ["courses-for-direct-student"],
     queryFn: async () => {
-      const [liveRes, recordRes] = await Promise.all([
-        fetch("/api/live-courses"),
-        fetch("/api/record-courses"),
-      ]);
-      if (!liveRes.ok || !recordRes.ok) throw new Error("Failed to load courses");
-      const [liveData, recordData] = await Promise.all([
-        liveRes.json(),
-        recordRes.json(),
-      ]);
-      const mappedLive = (Array.isArray(liveData) ? liveData : []).map((c: any) => ({ ...c, type: "live" }));
-      const mappedRecord = (Array.isArray(recordData) ? recordData : []).map((c: any) => ({ ...c, type: "record" }));
-      return [...mappedLive, ...mappedRecord]
+      const liveRes = await fetch("/api/live-courses");
+      if (!liveRes.ok) throw new Error("Failed to load courses");
+      const liveData = await liveRes.json();
+      return (Array.isArray(liveData) ? liveData : [])
+        .map((c: CourseOption) => ({ ...c, type: "live" as const }))
         .filter((c: CourseOption) => c.isActive !== false)
         .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }));
     },
     enabled: isOpen,
   });
-
-  const selectedCourse = courses.find((c) => c.id === courseId);
-  const isLiveCourse = selectedCourse?.type === "live";
 
   const { data: batches = [] } = useQuery<BatchOption[]>({
     queryKey: ["batches-for-direct-student", courseId],
@@ -89,7 +80,7 @@ export function AddDirectStudentModal({ isOpen, onClose, onSuccess }: AddDirectS
       const data = await res.json();
       return Array.isArray(data) ? data : [];
     },
-    enabled: isOpen && !!courseId && isLiveCourse,
+    enabled: isOpen && !!courseId,
   });
 
   useEffect(() => {
@@ -112,8 +103,8 @@ export function AddDirectStudentModal({ isOpen, onClose, onSuccess }: AddDirectS
   }, [isOpen, form]);
 
   useEffect(() => {
-    if (!courseId || !isLiveCourse) form.setValue("batchId", undefined);
-  }, [courseId, isLiveCourse, form]);
+    if (!courseId) form.setValue("batchId", undefined as unknown as string);
+  }, [courseId, form]);
 
   const onSubmit = async (data: DirectStudentInput) => {
     setSubmitting(true);
@@ -140,6 +131,13 @@ export function AddDirectStudentModal({ isOpen, onClose, onSuccess }: AddDirectS
         courseId: undefined,
         batchId: undefined,
       });
+      if (json.emailSent === false) {
+        toast.warning(
+          `Student created, but the welcome email to ${data.email} was not sent${
+            typeof json.emailError === "string" ? ` (${json.emailError})` : ""
+          }. Use "Resend welcome email" on their row once mail is fixed.`
+        );
+      }
       onSuccess();
       onClose();
     } catch (err) {
@@ -155,7 +153,7 @@ export function AddDirectStudentModal({ isOpen, onClose, onSuccess }: AddDirectS
         <DialogHeader>
           <DialogTitle>Add Student Directly</DialogTitle>
           <DialogDescription>
-            Student will be enrolled without an organisation. No payment required.
+            Select a live course and batch. The student is enrolled without an organisation. No payment required.
           </DialogDescription>
         </DialogHeader>
 
@@ -245,74 +243,67 @@ export function AddDirectStudentModal({ isOpen, onClose, onSuccess }: AddDirectS
           </div>
 
           <div className="space-y-4">
-            <p className="text-sm font-medium text-muted-foreground">
-              Enroll in Course (optional)
-            </p>
+            <p className="text-sm font-medium text-muted-foreground">Course and batch</p>
 
             <div className="space-y-2">
               <Label>Course</Label>
               <Select
                 value={courseId}
-                onValueChange={(v) => form.setValue("courseId", v)}
+                onValueChange={(v) => {
+                  form.setValue("courseId", v, { shouldValidate: true });
+                  form.setValue("batchId", undefined as unknown as string, { shouldValidate: true });
+                }}
               >
                 <SelectTrigger>
-                  <SelectValue placeholder="Select a course" />
+                  <SelectValue placeholder="Select a live course" />
                 </SelectTrigger>
                 <SelectContent>
                   {courses.map((c) => (
                     <SelectItem key={c.id} value={c.id}>
-                      {c.title} — ₹{parseFloat(c.price).toLocaleString("en-IN")}{c.duration ? ` (${c.duration})` : ""} [{c.type === "live" ? "Live" : "Record"}]
+                      {c.title} — ₹{parseFloat(c.price).toLocaleString("en-IN")}
+                      {c.duration ? ` (${c.duration})` : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              {form.formState.errors.courseId && (
+                <p className="text-xs text-destructive">{form.formState.errors.courseId.message}</p>
+              )}
             </div>
 
-            {!courseId && (
-              <p className="rounded-md border border-swiss-red/30 bg-swiss-red/10 p-3 text-sm text-muted-foreground">
-                ℹ️ Select a course to determine batching options. Live courses support batches for live class access, while record courses are self-paced curriculum.
-              </p>
-            )}
-
-            {courseId && isLiveCourse && !form.watch("batchId") && (
-              <p className="rounded-md border border-swiss-red/30 bg-swiss-red/10 p-3 text-sm text-muted-foreground">
-                ℹ️ Without a batch, this student will only access course recordings. To grant live
-                class access, select a batch for this course.
-              </p>
-            )}
-
-            {courseId && !isLiveCourse && (
-              <p className="rounded-md border border-swiss-red/30 bg-swiss-red/10 p-3 text-sm text-muted-foreground">
-                ℹ️ Record courses do not support batches. The student will have self-paced access to the course recorded curriculum.
-              </p>
-            )}
-
-            {courseId && isLiveCourse && batches.length > 0 && (
-              <div className="space-y-2">
-                <Label>Batch</Label>
-                <Select
-                  value={form.watch("batchId")}
-                  onValueChange={(v) => form.setValue("batchId", v)}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select a batch (optional)" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {batches.map((b) => (
-                      <SelectItem key={b.id} value={b.id}>
-                        {b.name}
-                        {b.organisationId === null ? " (Direct)" : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+            <div className="space-y-2">
+              <Label>Batch</Label>
+              <Select
+                value={form.watch("batchId")}
+                onValueChange={(v) => form.setValue("batchId", v, { shouldValidate: true })}
+                disabled={!courseId}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder={courseId ? "Select a batch" : "Select a course first"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {batches.map((b) => (
+                    <SelectItem key={b.id} value={b.id}>
+                      {b.name}
+                      {b.organisationId === null ? " (Direct)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {form.formState.errors.batchId && (
+                <p className="text-xs text-destructive">{form.formState.errors.batchId.message}</p>
+              )}
+              {courseId && batches.length === 0 && (
+                <p className="text-xs text-destructive">
+                  This course has no batches. Create a batch before adding the student.
+                </p>
+              )}
+            </div>
           </div>
 
           {submitError && <p className="text-sm text-destructive">{submitError}</p>}
 
-          <Button type="submit" disabled={submitting} className="w-full">
+          <Button type="submit" disabled={submitting || !courseId || !form.watch("batchId")} className="w-full">
             {submitting ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />

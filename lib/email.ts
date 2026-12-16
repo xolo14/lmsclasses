@@ -1,4 +1,4 @@
-import { appName, deliverEmail } from "@/lib/mail";
+import { appName, deliverEmail, type DeliverEmailResult } from "@/lib/mail";
 import { getAppUrl } from "@/lib/app-url";
 
 const appUrl = getAppUrl();
@@ -9,6 +9,18 @@ function escapeHtml(value: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+/** Thrown when delivery fails; carries the provider result for audit logging. */
+export class EmailDeliveryError extends Error {
+  code?: string;
+  result: DeliverEmailResult;
+  constructor(result: DeliverEmailResult) {
+    super(result.error ?? "Failed to send email");
+    this.name = "EmailDeliveryError";
+    this.code = result.code;
+    this.result = result;
+  }
 }
 
 async function sendEmail(payload: {
@@ -25,7 +37,7 @@ async function sendEmail(payload: {
 }) {
   const result = await deliverEmail(payload);
   if (!result.ok) {
-    throw new Error(result.error ?? "Failed to send email");
+    throw new EmailDeliveryError(result);
   }
   return result;
 }

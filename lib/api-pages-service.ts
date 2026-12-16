@@ -21,6 +21,7 @@ import {
   recordCourseSchema,
 } from "@/lib/validations";
 import { DirectStudentSchema } from "@/lib/validations/super-admin-student";
+import { createDirectEnrolledStudent, DirectStudentError } from "@/lib/services/direct-student";
 import { ensureUniqueLiveCourseSlug, ensureUniqueRecordCourseSlug } from "@/lib/slug";
 
 export class PagesApiError extends Error {
@@ -93,32 +94,14 @@ async function createStudent(body: unknown) {
     body && typeof body === "object" ? { ...body, directEnrollment: true } : body
   );
   if (!parsed.success) throw new PagesApiError("Validation failed", 422, parsed.error.flatten());
-  const email = parsed.data.email.trim().toLowerCase();
-  const [existing] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.email, email), isNull(users.deletedAt)))
-    .limit(1);
-  if (existing) throw new PagesApiError("Email already registered", 409);
-  const hashed = await bcrypt.hash(parsed.data.password, 12);
-  const [student] = await db
-    .insert(users)
-    .values({
-      name: parsed.data.name,
-      email,
-      phone: parsed.data.phone,
-      password: hashed,
-      role: "student",
-      collegeName: parsed.data.collegeName ?? null,
-    })
-    .returning({
-      id: users.id,
-      name: users.name,
-      email: users.email,
-      phone: users.phone,
-      lmsId: users.lmsId,
-    });
-  return student;
+  try {
+    return await createDirectEnrolledStudent(parsed.data, { enrollmentSource: "pages_api" });
+  } catch (err) {
+    if (err instanceof DirectStudentError) {
+      throw new PagesApiError(err.message, err.status, err.fields as Record<string, unknown> | undefined);
+    }
+    throw err;
+  }
 }
 
 async function updateStudent(id: string, body: Record<string, unknown>) {

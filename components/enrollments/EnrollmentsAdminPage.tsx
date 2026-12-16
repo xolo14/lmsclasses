@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { fetchAllStudents } from "@/lib/students-client";
 import { formatDateTime } from "@/lib/utils";
+import { toast } from "@/lib/toast";
 
 type OrganisationOption = { id: string; name: string };
 type CourseOption = { id: string; title: string; kind: "live" | "record" };
@@ -291,6 +292,23 @@ export function EnrollmentsAdminPage({
     },
   });
 
+  const resendWelcome = useMutation({
+    mutationFn: async (row: { id: string; name: string; email: string }) => {
+      const res = await fetch(`/api/super-admin/students/${row.id}/resend-welcome`, { method: "POST" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.emailSent === false) {
+        throw new Error(json.error || "Welcome email could not be sent");
+      }
+      return row;
+    },
+    onSuccess: (row) => {
+      toast.success(`Welcome email sent to ${row.email}. A new temporary password was set.`);
+    },
+    onError: (err: Error) => {
+      toast.warning(`Welcome email not sent: ${err.message}. The existing password was left unchanged.`);
+    },
+  });
+
   const columns: ColumnDef<CombinedRow>[] = [
     { accessorKey: "name", header: "Student Name" },
     { accessorKey: "lmsId", header: "LMS ID" },
@@ -407,6 +425,26 @@ export function EnrollmentsAdminPage({
               >
                 {row.original.isActive ? "Deactivate" : "Activate"}
               </DropdownMenuItem>
+              {basePath === "/super-admin" && (
+                <DropdownMenuItem
+                  disabled={resendWelcome.isPending}
+                  onClick={() => {
+                    if (
+                      confirm(
+                        `Resend welcome email to ${row.original.email}?\n\nThis sets a NEW temporary password (the old one stops working) and emails it.`
+                      )
+                    ) {
+                      resendWelcome.mutate({
+                        id: row.original.studentId,
+                        name: row.original.name,
+                        email: row.original.email,
+                      });
+                    }
+                  }}
+                >
+                  Resend welcome email
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive"
                 onClick={() => {

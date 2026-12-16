@@ -50,7 +50,10 @@ export default function AuditLogsPage() {
       id: "details",
       header: "Details",
       cell: ({ row }) => (
-        <span className="text-xs text-muted-foreground font-mono truncate max-w-[200px] block">
+        <span
+          title={JSON.stringify(row.original.metadata || {}, null, 2)}
+          className="text-xs text-muted-foreground font-mono truncate max-w-[200px] block"
+        >
           {JSON.stringify(row.original.metadata || {})}
         </span>
       ),

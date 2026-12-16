@@ -96,8 +96,20 @@ export type DeliverEmailResult = {
   ok: boolean;
   mode: "smtp" | "resend" | "mock";
   error?: string;
+  /** Error code from the provider/transport (e.g. EAUTH, ECONNECTION, EREJECTED). */
+  code?: string;
   port?: number;
+  messageId?: string;
+  /** Raw provider response (SMTP server reply line, or Resend message id). */
+  response?: string;
+  accepted?: string[];
+  rejected?: string[];
 };
+
+function errorCode(err: unknown): string | undefined {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" || typeof code === "number" ? String(code) : undefined;
+}
 
 export async function deliverEmail(payload: SendMailPayload): Promise<DeliverEmailResult> {
   const to = payload.to.trim().toLowerCase();
@@ -118,12 +130,13 @@ export async function deliverEmail(payload: SendMailPayload): Promise<DeliverEma
   }
 
   let smtpError: string | undefined;
+  let smtpCode: string | undefined;
   if (isSmtpConfigured()) {
     let lastError = "SMTP send failed";
     for (const { port, secure } of getSmtpAttempts()) {
       try {
         const transport = createSmtpTransport(port, secure);
-        await transport.sendMail({
+        const info = await transport.sendMail({
           from,
           to,
           subject: payload.subject,
@@ -136,10 +149,40 @@ export async function deliverEmail(payload: SendMailPayload): Promise<DeliverEma
           })),
         });
         cachedTransport = transport;
-        console.log("[Email] Sent via SMTP", { to, port, secure });
-        return { ok: true, mode: "smtp", port };
+        const accepted = (info.accepted ?? []).map(String);
+        const rejected = (info.rejected ?? []).map(String);
+        // Server took the message but refused the recipient: a real failure,
+        // and retrying on another port will not help.
+        if (rejected.length > 0 || accepted.length === 0) {
+          const error = `Recipient rejected by mail server: ${rejected.join(", ") || to}${
+            info.response ? ` (${info.response})` : ""
+          }`;
+          console.error("[Email] SMTP rejected recipient", { to, port, rejected, response: info.response });
+          return {
+            ok: false,
+            mode: "smtp",
+            error,
+            code: "EREJECTED",
+            port,
+            messageId: info.messageId,
+            response: info.response,
+            accepted,
+            rejected,
+          };
+        }
+        console.log("[Email] Sent via SMTP", { to, port, secure, messageId: info.messageId });
+        return {
+          ok: true,
+          mode: "smtp",
+          port,
+          messageId: info.messageId,
+          response: info.response,
+          accepted,
+          rejected,
+        };
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
+        smtpCode = errorCode(err);
         console.error("[Email] SMTP attempt failed", { port, secure, error: lastError });
         cachedTransport = null;
       }
@@ -168,12 +211,20 @@ export async function deliverEmail(payload: SendMailPayload): Promise<DeliverEma
         throw new Error(res.error.message || "Resend failed to send email");
       }
       console.log("[Email] Sent via Resend", { to });
-      return { ok: true, mode: "resend" };
+      return {
+        ok: true,
+        mode: "resend",
+        messageId: res.data?.id,
+        response: res.data?.id ? `resend:${res.data.id}` : undefined,
+        accepted: [to],
+        rejected: [],
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return {
         ok: false,
         mode: "resend",
+        code: errorCode(err) ?? smtpCode,
         error: smtpError ? `SMTP failed (${smtpError}). Resend failed (${msg}).` : msg,
       };
     }
@@ -183,6 +234,7 @@ export async function deliverEmail(payload: SendMailPayload): Promise<DeliverEma
   return {
     ok: false,
     mode: "mock",
+    code: smtpCode ?? "ENOTCONFIGURED",
     error:
       smtpError ??
       "Email not configured. Set SMTP_HOST, SMTP_USER, SMTP_PASS (and SMTP_PORT=465, SMTP_SECURE=true) on Hostinger.",

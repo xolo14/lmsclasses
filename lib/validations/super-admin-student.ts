@@ -13,17 +13,13 @@ export const DirectStudentSchema = z
     password: z.string().min(8),
     confirmPassword: z.string(),
     collegeName: z.preprocess(emptyToUndefined, z.string().optional()),
-    courseId: z.string().uuid().optional(),
-    batchId: z.string().uuid().optional(),
+    courseId: z.string().uuid("Select a course"),
+    batchId: z.string().uuid("Select a batch"),
     directEnrollment: z.literal(true),
   })
   .refine((d) => d.password === d.confirmPassword, {
     message: "Passwords do not match",
     path: ["confirmPassword"],
-  })
-  .refine((d) => !d.batchId || !!d.courseId, {
-    message: "Cannot assign batch without selecting a course",
-    path: ["batchId"],
   });
 
 export type DirectStudentInput = z.infer<typeof DirectStudentSchema>;
