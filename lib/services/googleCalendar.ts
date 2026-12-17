@@ -185,8 +185,12 @@ export async function openMeetAccess(
     await withGoogle(
       hostUserId,
       async (client) => {
-        await google.meet({ version: "v2", auth: client }).spaces.patch({
-          name: `spaces/${code}`,
+        const meet = google.meet({ version: "v2", auth: client });
+        // patch only accepts the server ID (spaces/{space}); get also accepts the meeting code.
+        const { data: space } = await meet.spaces.get({ name: `spaces/${code}` });
+        if (!space.name) throw new Error("Meet space lookup returned no name");
+        await meet.spaces.patch({
+          name: space.name,
           updateMask: "config.accessType",
           requestBody: { config: { accessType: "OPEN" } },
         });

@@ -30,8 +30,12 @@ export const GOOGLE_SCOPE_OPENID = "openid";
 export const GOOGLE_SCOPE_EMAIL = "email";
 export const GOOGLE_SCOPE_CALENDAR_EVENTS = "https://www.googleapis.com/auth/calendar.events";
 export const GOOGLE_SCOPE_FREEBUSY = "https://www.googleapis.com/auth/calendar.freebusy";
-/** Lets us change settings (e.g. access type) of Meet spaces this app created. Optional. */
-export const GOOGLE_SCOPE_MEET_SPACES = "https://www.googleapis.com/auth/meetings.space.created";
+/**
+ * Lets us read/change settings (e.g. access type) of the host's Meet spaces, including ones created
+ * through Calendar. Non-sensitive. Optional: Meet links still work without it.
+ * (`meetings.space.created` only covers spaces made with the Meet API, not Calendar-created ones.)
+ */
+export const GOOGLE_SCOPE_MEET_SPACES = "https://www.googleapis.com/auth/meetings.space.settings";
 
 /** Google returns `email` as this full URI in `tokens.scope`. */
 const USERINFO_EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
@@ -52,6 +56,7 @@ export function meetOpenAccessEnabled(): boolean {
 export function requestedScopes(): string[] {
   const scopes = [GOOGLE_SCOPE_OPENID, GOOGLE_SCOPE_EMAIL, GOOGLE_SCOPE_CALENDAR_EVENTS];
   if (freeBusyEnabled()) scopes.push(GOOGLE_SCOPE_FREEBUSY);
+  if (meetOpenAccessEnabled()) scopes.push(GOOGLE_SCOPE_MEET_SPACES);
   return scopes;
 }
 
