@@ -30,12 +30,22 @@ export const GOOGLE_SCOPE_OPENID = "openid";
 export const GOOGLE_SCOPE_EMAIL = "email";
 export const GOOGLE_SCOPE_CALENDAR_EVENTS = "https://www.googleapis.com/auth/calendar.events";
 export const GOOGLE_SCOPE_FREEBUSY = "https://www.googleapis.com/auth/calendar.freebusy";
+/** Lets us change settings (e.g. access type) of Meet spaces this app created. Optional. */
+export const GOOGLE_SCOPE_MEET_SPACES = "https://www.googleapis.com/auth/meetings.space.created";
 
 /** Google returns `email` as this full URI in `tokens.scope`. */
 const USERINFO_EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
 
 export function freeBusyEnabled(): boolean {
   return (process.env.ENABLE_FREEBUSY ?? "").trim().toLowerCase() === "true";
+}
+
+/**
+ * When true (default), new Meet links are set to OPEN so anyone with the link joins without the
+ * host admitting them. Set MEET_OPEN_ACCESS=false to keep Google's default (invited guests only).
+ */
+export function meetOpenAccessEnabled(): boolean {
+  return (process.env.MEET_OPEN_ACCESS ?? "true").trim().toLowerCase() !== "false";
 }
 
 /** Scopes requested at consent time. */

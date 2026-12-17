@@ -19,6 +19,7 @@ import {
   cancelLiveClassEvent,
   createLiveClassCalendarEvent,
   createLiveClassEvent,
+  openMeetAccess,
   getLiveClassEvent,
   syncEventAttendees,
   updateLiveClassEvent,
@@ -319,8 +320,11 @@ export async function createForClass(
         /* keep the insert result */
       }
     }
+    const access = await openMeetAccess(actorGoogle.userId, result.meetLink, callOpts);
     await persistCreated(classId, result, cls);
     await audit("live_class.meet_created", classId, actor, {
+      meetAccessOpen: access.opened,
+      ...(access.opened ? {} : { meetAccessReason: access.reason }),
       eventId: result.eventId,
       hostUserId: cls.hostUserId,
       organizer: cls.googleOrganizerEmail,

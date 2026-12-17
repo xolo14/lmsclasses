@@ -2,7 +2,16 @@ import { google, type calendar_v3 } from "googleapis";
 import type { OAuth2Client } from "google-auth-library";
 import { IST_TIMEZONE } from "@/lib/utils";
 import { appName } from "@/lib/mail";
-import { freeBusyEnabled, getConnection, scopesGranted, GOOGLE_SCOPE_FREEBUSY, withGoogle } from "@/lib/services/googleAuth";
+import {
+  freeBusyEnabled,
+  getConnection,
+  getPlatformConnection,
+  meetOpenAccessEnabled,
+  scopesGranted,
+  GOOGLE_SCOPE_FREEBUSY,
+  GOOGLE_SCOPE_MEET_SPACES,
+  withGoogle,
+} from "@/lib/services/googleAuth";
 import { GoogleEventNotFoundError, googleErrorStatus } from "@/lib/services/googleErrors";
 
 /* ------------------------------------------------------------------ */
@@ -149,6 +158,47 @@ export async function createLiveClassEvent(
     });
     return toResult(res.data, calendarId);
   }, options);
+}
+
+/**
+ * Sets the Meet space behind `meetLink` to OPEN so anyone with the link can join without the host
+ * admitting them. Best-effort and never throws: if the host has not granted the Meet scope yet
+ * (connected before this feature) or Google refuses, the Meet keeps Google's default access.
+ */
+export async function openMeetAccess(
+  hostUserId: string,
+  meetLink: string | null,
+  options: GoogleCallOptions = {}
+): Promise<{ opened: boolean; reason?: string }> {
+  if (!meetOpenAccessEnabled()) return { opened: false, reason: "disabled" };
+  const code = meetLink?.match(/meet\.google\.com\/([a-z]{3}-[a-z]{4}-[a-z]{3})/i)?.[1]?.toLowerCase();
+  if (!code) return { opened: false, reason: "no_meeting_code" };
+
+  try {
+    const connection = options.platform ? await getPlatformConnection() : await getConnection(hostUserId);
+    if (!connection || connection.status !== "active") return { opened: false, reason: "not_connected" };
+    // Checked up front: an insufficient-scope error inside withGoogle would flag the whole
+    // connection as needing reconnect, which must not happen for this optional setting.
+    if (!scopesGranted(connection.scopes, [GOOGLE_SCOPE_MEET_SPACES])) {
+      return { opened: false, reason: "scope_missing" };
+    }
+    await withGoogle(
+      hostUserId,
+      async (client) => {
+        await google.meet({ version: "v2", auth: client }).spaces.patch({
+          name: `spaces/${code}`,
+          updateMask: "config.accessType",
+          requestBody: { config: { accessType: "OPEN" } },
+        });
+      },
+      { ...options, silent: true }
+    );
+    return { opened: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn("[google] could not set Meet access to OPEN", { code, error: message });
+    return { opened: false, reason: message };
+  }
 }
 
 /** Calendar invite for a pasted Zoom/Teams/Meet link — no new Google Meet conference. */
