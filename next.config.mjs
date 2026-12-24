@@ -50,11 +50,11 @@ const securityHeaders = [
       "img-src 'self' data: blob: https:",
       "font-src 'self' data:",
       "style-src 'self' 'unsafe-inline'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com https://www.googletagmanager.com https://www.google-analytics.com",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com https://www.googletagmanager.com https://www.google-analytics.com https://googleads.g.doubleclick.net https://www.googleadservices.com",
       // storage.googleapis.com: browser-direct (resumable) recorded-class video uploads to GCS.
-      "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://www.google-analytics.com https://www.googletagmanager.com https://*.google-analytics.com https://storage.googleapis.com",
+      "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://www.google-analytics.com https://www.googletagmanager.com https://*.google-analytics.com https://storage.googleapis.com https://www.google.com https://googleads.g.doubleclick.net https://ad.doubleclick.net https://www.googleadservices.com",
       // Google OAuth consent + Calendar deep links open as top-level navigations (no frames needed).
-      "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com https://drive.google.com",
+      "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com https://drive.google.com https://td.doubleclick.net https://www.googletagmanager.com",
       "media-src 'self' https: blob:",
       "upgrade-insecure-requests",
     ].join("; "),
@@ -77,8 +77,13 @@ const nextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
-  webpack: (config) => {
+  webpack: (config, { dev, isServer }) => {
     const alias = { "@": projectRoot };
+    if (!dev && !isServer) {
+      // Next's dev overlay (~217 kB gzipped) was being bundled into the shared production
+      // client chunk even though nothing runs it there. Swap it for an empty module.
+      alias["next/dist/compiled/next-devtools"] = false;
+    }
     if (config.resolve.alias instanceof Map) {
       for (const [key, value] of Object.entries(alias)) {
         config.resolve.alias.set(key, value);

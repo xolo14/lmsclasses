@@ -21,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { downscaleImage } from "@/lib/client-image";
 
 type CourseRow = {
   id: string;
@@ -120,7 +121,8 @@ export function AddCourseModal({ open, onOpenChange, type, course }: AddCourseMo
     setError("");
     try {
       const fd = new FormData();
-      fd.append("file", file);
+      // Cards show thumbnails at ~300px wide; 800px keeps them sharp at a fraction of the size.
+      fd.append("file", await downscaleImage(file));
       const res = await fetch("/api/uploads/course-thumbnail", { method: "POST", body: fd });
       const contentType = res.headers.get("content-type") || "";
       let json: any = null;
