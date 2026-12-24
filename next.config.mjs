@@ -115,7 +115,6 @@ const nextConfig = {
       "lucide-react",
       "recharts",
       "@tanstack/react-table",
-      "date-fns",
       "@radix-ui/react-dialog",
       "@radix-ui/react-dropdown-menu",
       "@radix-ui/react-select",

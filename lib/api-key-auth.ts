@@ -101,10 +101,16 @@ export async function requireApiKey(
     return { error: ApiKeyErrors.disabled() };
   }
 
-  const whitelist = (apiKey.ipWhitelist ?? []) as string[];
-  if (whitelist.length > 0 && ipAddress && !whitelist.includes(ipAddress)) {
+  if (apiKey.expiresAt && apiKey.expiresAt.getTime() < Date.now()) {
     await logApiKeyUsage({ apiKey, endpoint, method: request.method, ipAddress, statusCode: 403 });
-    return { error: ApiKeyErrors.ipNotWhitelisted(ipAddress) };
+    return { error: ApiKeyErrors.disabled() };
+  }
+
+  // Fail closed: with an allowlist set, a request whose IP cannot be determined is refused too.
+  const whitelist = (apiKey.ipWhitelist ?? []) as string[];
+  if (whitelist.length > 0 && (!ipAddress || !whitelist.includes(ipAddress))) {
+    await logApiKeyUsage({ apiKey, endpoint, method: request.method, ipAddress, statusCode: 403 });
+    return { error: ApiKeyErrors.ipNotWhitelisted(ipAddress ?? "unknown") };
   }
 
   const permissions = (apiKey.permissions ?? []) as string[];

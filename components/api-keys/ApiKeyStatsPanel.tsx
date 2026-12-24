@@ -1,8 +1,13 @@
 "use client";
 
-import { FunnelChart } from "@/components/charts/FunnelChart";
+import dynamic from "next/dynamic";
 import { Badge } from "@/components/ui/badge";
 import { formatDateTime } from "@/lib/utils";
+
+const FunnelChart = dynamic(() => import("@/components/charts/FunnelChart").then((m) => m.FunnelChart), {
+  ssr: false,
+  loading: () => <div className="h-64 animate-pulse rounded-md bg-muted" />,
+});
 
 export type ApiKeyStatsData = {
   totalWidgetLoads: number;

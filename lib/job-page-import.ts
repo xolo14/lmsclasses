@@ -18,11 +18,15 @@ function isPrivateIp(ip: string): boolean {
   const v = ip.toLowerCase();
   if (v === "127.0.0.1" || v === "0.0.0.0" || v === "::1" || v === "::") return true;
   if (v.includes(":")) {
-    return v.startsWith("fe80:") || v.startsWith("fc") || v.startsWith("fd") || v.startsWith("::ffff:127.");
+    // IPv4-mapped IPv6 (::ffff:a.b.c.d) — judge it by the embedded IPv4 address.
+    const mapped = v.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+    if (mapped) return isPrivateIp(mapped[1]);
+    return v.startsWith("fe80:") || v.startsWith("fc") || v.startsWith("fd") || v.startsWith("::ffff:");
   }
   const p = v.split(".").map(Number);
   if (p.length !== 4 || p.some((n) => !Number.isFinite(n))) return true;
-  if (p[0] === 10 || p[0] === 127) return true;
+  if (p[0] === 0 || p[0] === 10 || p[0] === 127 || p[0] >= 224) return true;
+  if (p[0] === 100 && (p[1] ?? 0) >= 64 && (p[1] ?? 0) <= 127) return true; // CGNAT 100.64/10
   if (p[0] === 169 && p[1] === 254) return true;
   if (p[0] === 172 && (p[1] ?? 0) >= 16 && (p[1] ?? 0) <= 31) return true;
   if (p[0] === 192 && p[1] === 168) return true;

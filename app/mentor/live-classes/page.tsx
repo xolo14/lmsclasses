@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDateTime } from "@/lib/utils";
 import { CalendarDays, Circle, ExternalLink, List, Play, Plus } from "lucide-react";
-import { LmsCalendar } from "@/components/calendar/LmsCalendar";
+import dynamic from "next/dynamic";
 import { AddMentorLiveClassModal } from "@/components/modals/AddMentorLiveClassModal";
 import { MeetLinkCell } from "@/components/live-classes/MeetLinkCell";
 import { WatchRecordingModal } from "@/components/modals/WatchRecordingModal";
@@ -22,6 +22,11 @@ import {
   liveRecordingSlotsFromRow,
   liveRecordingWatchLabel,
 } from "@/lib/live-recording-slots";
+
+const LmsCalendar = dynamic(() => import("@/components/calendar/LmsCalendar").then((m) => m.LmsCalendar), {
+  ssr: false,
+  loading: () => <div className="h-64 animate-pulse rounded-md bg-muted" />,
+});
 
 type LiveClass = {
   id: string;

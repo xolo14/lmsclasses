@@ -57,20 +57,15 @@ export async function GET(request: Request) {
 
     const gcs = getGcsEnvStatus();
     if (!gcs.configured) {
+      // Config details stay in the server log — this route is reachable without a login.
+      console.error("[api/video] GCS not configured:", {
+        projectIdSet: gcs.projectIdSet,
+        clientEmailSet: gcs.clientEmailSet,
+        privateKeySet: gcs.privateKeySet,
+        privateKeyLooksValid: gcs.privateKeyLooksValid,
+      });
       return NextResponse.json(
-        {
-          error:
-            "GCS env vars missing or private key invalid on the server. Check GCP_* in hPanel and Restart Node.",
-          code: "GCS_NOT_CONFIGURED",
-          gcs: {
-            projectIdSet: gcs.projectIdSet,
-            clientEmailSet: gcs.clientEmailSet,
-            privateKeySet: gcs.privateKeySet,
-            privateKeyLooksValid: gcs.privateKeyLooksValid,
-            privateKeyLength: gcs.privateKeyLength,
-            bucketName: gcs.bucketName,
-          },
-        },
+        { error: "Video storage is not configured on the server.", code: "GCS_NOT_CONFIGURED" },
         { status: 500 }
       );
     }
@@ -82,14 +77,9 @@ export async function GET(request: Request) {
     });
   } catch (err) {
     console.error("[api/video] signed URL error:", err);
-    const detail = sanitizeSignError(err);
+    console.error("[api/video] sign failure detail:", sanitizeSignError(err));
     return NextResponse.json(
-      {
-        error: "Failed to generate access URL",
-        code: "SIGN_FAILED",
-        detail,
-        gcs: getGcsEnvStatus(),
-      },
+      { error: "Failed to generate access URL", code: "SIGN_FAILED" },
       { status: 500 }
     );
   }

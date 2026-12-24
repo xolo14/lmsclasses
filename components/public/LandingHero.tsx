@@ -1,18 +1,14 @@
-"use client";
-
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
 import { LandingCell, LandingSection, landingLayout } from "@/components/public/landing/landing-grid";
 
-export function LandingHero() {
-  const { data: settings } = useQuery({
-    queryKey: ["system-settings"],
-    queryFn: () => fetch("/api/system-settings").then((r) => r.json()),
-  });
-
-  const bootcampTitle = settings?.hero_card_title ?? "Full Stack Bootcamp";
-  const studentCount = settings?.hero_card_student_count ?? "500+";
-
+/** Server component: the page loads the settings so the hero text is in the first HTML. */
+export function LandingHero({
+  bootcampTitle,
+  studentCount,
+}: {
+  bootcampTitle: string;
+  studentCount: string;
+}) {
   return (
     <LandingSection className="bg-white">
       <LandingCell

@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { recordCourses, studentCourses, courseRecordings } from "@/lib/db/schema";
 import { resolveCourseThumbnailUrl } from "@/lib/course-thumbnail";
 import { and, eq, isNull, sql, asc, count } from "drizzle-orm";
+import { cache } from "react";
 
 export type PublicCourseListItem = {
   id: string;
@@ -65,7 +66,8 @@ export async function getPublicCourses(): Promise<PublicCourseListItem[]> {
     }));
 }
 
-export async function getPublicCourseBySlug(slug: string) {
+/** Deduped per request: generateMetadata and the page both ask for the same course. */
+export const getPublicCourseBySlug = cache(async function getPublicCourseBySlug(slug: string) {
   const [course] = await db
     .select({
       id: recordCourses.id,
@@ -132,4 +134,4 @@ export async function getPublicCourseBySlug(slug: string) {
     recordingsCount: recordingRow?.count ?? 0,
     liveClasses: [] as { id: string; title: string; scheduledAt: string | Date | null; status: string }[], // Record courses do not have live classes
   };
-}
+});

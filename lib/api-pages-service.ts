@@ -17,6 +17,7 @@ import {
   classRecordingSchema,
   courseSchema,
   liveClassSchema,
+  isAllowedMeetingLink,
   mentorSchema,
   recordCourseSchema,
 } from "@/lib/validations";
@@ -407,6 +408,9 @@ async function createLiveClass(body: unknown) {
   const parsed = liveClassSchema.safeParse(body);
   if (!parsed.success) throw new PagesApiError("Validation failed", 422, parsed.error.flatten());
   const link = (parsed.data.manualMeetLink || parsed.data.meetingLink || "").trim() || null;
+  if (link && !isAllowedMeetingLink(link)) {
+    throw new PagesApiError("Use a Google Meet, Zoom, or Microsoft Teams link", 422);
+  }
   const [row] = await db
     .insert(liveClasses)
     .values({

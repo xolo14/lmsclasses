@@ -83,7 +83,6 @@ const config: Config = {
       },
       fontFamily: {
         sans: ["var(--font-outfit)", "system-ui", "sans-serif"],
-        display: ["var(--font-dm-serif)", "Georgia", "serif"],
         mono: ["var(--font-jetbrains)", "monospace"],
       },
     },

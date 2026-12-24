@@ -740,8 +740,8 @@ export async function issueCertificate(
   if (isSuperAdmin(actor.role) && !isDirectPlatformStudent(student)) {
     throw new Error(ORG_STUDENT_ORG_ADMIN_ONLY_MSG);
   }
-  if (isOrgAdmin(actor.role) && actor.organisationId) {
-    if (student.organisationId !== actor.organisationId) {
+  if (isOrgAdmin(actor.role)) {
+    if (!actor.organisationId || student.organisationId !== actor.organisationId) {
       throw new Error("Forbidden");
     }
   }
@@ -1609,7 +1609,8 @@ export async function listEnrolledStudentsForCourse(
       ? eq(studentCourses.liveCourseId, courseId)
       : eq(studentCourses.recordCourseId, courseId),
   ];
-  if (isOrgAdmin(actor.role) && actor.organisationId) {
+  if (isOrgAdmin(actor.role)) {
+    if (!actor.organisationId) throw new Error("Forbidden");
     conditions.push(eq(users.organisationId, actor.organisationId));
   }
 

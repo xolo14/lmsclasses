@@ -4,7 +4,7 @@ import { ChunkRecoveryScript } from "@/components/ChunkRecoveryScript";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { QueryProvider } from "@/components/providers/QueryProvider";
 import { LMS_APP_NAME } from "@/lib/branding";
-import { fontSans, fontDisplay, fontMono } from "@/lib/fonts";
+import { fontSans, fontMono } from "@/lib/fonts";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -32,7 +32,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${fontSans.variable} ${fontDisplay.variable} ${fontMono.variable}`}>
+    <html lang="en" className={`${fontSans.variable} ${fontMono.variable}`}>
       <body className="font-sans antialiased">
         <ChunkRecoveryScript />
         <Analytics />

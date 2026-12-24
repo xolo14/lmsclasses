@@ -334,7 +334,7 @@ export async function confirmRepayPayment(
   }
 
   // Bind to the order created for this lead (same hardening as widget callback)
-  if (lead.razorpayOrderId && lead.razorpayOrderId !== input.razorpay_order_id) {
+  if (!lead.razorpayOrderId || lead.razorpayOrderId !== input.razorpay_order_id) {
     throw new Error("Order does not match this lead's payment order");
   }
   if (!lead.amountAttempted || lead.amountAttempted <= 0) {

@@ -107,6 +107,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Could not verify payment order" }, { status: 400 });
     }
 
+    // Orders created for widget / partner leads already fulfil their own enrollment —
+    // never let the same payment be redeemed a second time through the public flow.
+    if (order.notes.leadId || (order.notes.source && order.notes.source !== "public")) {
+      return NextResponse.json(
+        { error: "This payment belongs to a different enrollment" },
+        { status: 400 }
+      );
+    }
+
     const orderCourseId = order.notes.courseId?.trim();
     if (!orderCourseId || orderCourseId !== enrolledCourseId) {
       return NextResponse.json(

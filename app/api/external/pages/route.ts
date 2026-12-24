@@ -14,6 +14,7 @@ export async function GET(request: Request) {
   if (!token || !isValidApiKeyFormat(token)) return ApiKeyErrors.invalidKey();
   const [apiKey] = await db.select().from(apiKeys).where(eq(apiKeys.keyHash, hashApiKey(token))).limit(1);
   if (!apiKey || !apiKey.isActive) return ApiKeyErrors.invalidKey();
+  if (apiKey.expiresAt && apiKey.expiresAt.getTime() < Date.now()) return ApiKeyErrors.invalidKey();
 
   return NextResponse.json({
     pages: pagesFromPermissions(apiKey.permissions),

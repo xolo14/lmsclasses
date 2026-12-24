@@ -18,7 +18,7 @@ import {
   courseLeads,
   mentorCourses,
 } from "@/lib/db/schema";
-import { requireAuth, resolveOrganisationId } from "@/lib/api-auth";
+import { requireAuth, resolveOrganisationId, withoutPassword } from "@/lib/api-auth";
 import { logAction, getClientIp } from "@/lib/audit";
 import { organisationSchema, editOrganisationSchema, courseSchema, managerSchema, mentorSchema, batchSchema, liveClassSchema, liveClassFields, studentSchema, patchStaffUserSchema, patchStudentSchema, isAllowedMeetingLink } from "@/lib/validations";
 import { orgAdminVisibleBatches } from "@/lib/batch-scope";
@@ -143,31 +143,29 @@ export async function GETOrganisations() {
     .where(isNull(organisations.deletedAt))
     .orderBy(desc(organisations.createdAt));
 
-  const enriched = await Promise.all(
-    orgs.map(async (org) => {
-      const [studentCount] = await db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(users)
-        .where(
-          and(
-            eq(users.organisationId, org.id),
-            eq(users.role, "student"),
-            isNull(users.deletedAt)
-          )
-        );
+  // Two grouped queries instead of two per organisation (each query is a separate HTTPS call).
+  const [studentCounts, courseCounts] = await Promise.all([
+    db
+      .select({ organisationId: users.organisationId, count: sql<number>`count(*)::int` })
+      .from(users)
+      .where(and(eq(users.role, "student"), isNull(users.deletedAt)))
+      .groupBy(users.organisationId),
+    db
+      .select({
+        organisationId: slots.organisationId,
+        count: sql<number>`count(distinct ${slots.courseId})::int`,
+      })
+      .from(slots)
+      .groupBy(slots.organisationId),
+  ]);
+  const studentsByOrg = new Map(studentCounts.map((r) => [r.organisationId, r.count]));
+  const coursesByOrg = new Map(courseCounts.map((r) => [r.organisationId, r.count]));
 
-      const [courseCount] = await db
-        .select({ count: sql<number>`count(distinct ${slots.courseId})::int` })
-        .from(slots)
-        .where(eq(slots.organisationId, org.id));
-
-      return {
-        ...org,
-        studentCount: studentCount?.count ?? 0,
-        coursesBought: courseCount?.count ?? 0,
-      };
-    })
-  );
+  const enriched = orgs.map((org) => ({
+    ...org,
+    studentCount: studentsByOrg.get(org.id) ?? 0,
+    coursesBought: coursesByOrg.get(org.id) ?? 0,
+  }));
 
   return NextResponse.json(enriched);
 }
@@ -227,7 +225,7 @@ export async function POSTOrganisation(request: Request) {
     sendOrgAdminWelcomeEmail({ email, adminName, orgName, password })
   );
 
-  return NextResponse.json({ org, admin }, { status: 201 });
+  return NextResponse.json({ org, admin: withoutPassword(admin) }, { status: 201 });
 }
 
 export async function PATCHOrganisation(request: Request, id: string) {
@@ -1270,7 +1268,7 @@ export async function PATCHStudent(request: Request, id: string) {
       ipAddress: getClientIp(request),
     });
 
-    return NextResponse.json(student);
+    return NextResponse.json(withoutPassword(student));
   }
 
   const parsedPatch = patchStudentSchema.safeParse(body);
@@ -1321,7 +1319,7 @@ export async function PATCHStudent(request: Request, id: string) {
     ipAddress: getClientIp(request),
   });
 
-  return NextResponse.json(student);
+  return NextResponse.json(withoutPassword(student));
 }
 
 export async function DELETEStudent(request: Request, id: string) {
@@ -1530,7 +1528,7 @@ export async function GETUsersByRole(role: "manager" | "mentor") {
         .where(and(eq(users.role, role), isNull(users.deletedAt)))
         .orderBy(desc(users.createdAt));
 
-      return NextResponse.json(fallback);
+      return NextResponse.json(fallback.map(withoutPassword));
     }
   }
 
@@ -1540,7 +1538,7 @@ export async function GETUsersByRole(role: "manager" | "mentor") {
     .where(and(eq(users.role, role), isNull(users.deletedAt)))
     .orderBy(desc(users.createdAt));
 
-  return NextResponse.json(result);
+  return NextResponse.json(result.map(withoutPassword));
 }
 
 export async function POSTUserByRole(request: Request, role: "manager" | "mentor") {
@@ -1629,7 +1627,7 @@ export async function POSTUserByRole(request: Request, role: "manager" | "mentor
     }
   }
 
-  return NextResponse.json(user, { status: 201 });
+  return NextResponse.json(withoutPassword(user), { status: 201 });
 }
 
 export async function PATCHUser(request: Request, id: string, role: "manager" | "mentor") {
@@ -1643,6 +1641,23 @@ export async function PATCHUser(request: Request, id: string, role: "manager" | 
   }
 
   const { name, phone, isActive, email, password, courseId, courseIds } = parsed.data;
+
+  // A manager may edit another manager's profile, but not take the account over by
+  // changing its login email or password — only a super admin can do that.
+  if (role === "manager" && session!.user.role === "manager" && id !== session!.user.id) {
+    const [target] = await db
+      .select({ email: users.email })
+      .from(users)
+      .where(and(eq(users.id, id), eq(users.role, "manager")))
+      .limit(1);
+    const emailChanged = !!email && !!target && email.toLowerCase() !== target.email.toLowerCase();
+    if (password || emailChanged) {
+      return NextResponse.json(
+        { error: "Only a super admin can change another manager's email or password." },
+        { status: 403 }
+      );
+    }
+  }
 
   if (email) {
     const [existing] = await db
@@ -1712,7 +1727,7 @@ export async function PATCHUser(request: Request, id: string, role: "manager" | 
     ipAddress: getClientIp(request),
   });
 
-  return NextResponse.json(user);
+  return NextResponse.json(withoutPassword(user));
 }
 
 export async function DELETEUser(request: Request, id: string, role: "manager" | "mentor") {
@@ -1798,15 +1813,18 @@ export async function GETBatches(request: Request) {
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(batches.createdAt));
 
-  const enriched = await Promise.all(
-    result.map(async (batch) => {
-      const [enrolled] = await db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(studentCourses)
-        .where(and(eq(studentCourses.batchId, batch.id), eq(studentCourses.isActive, true)));
-      return { ...batch, enrolledCount: enrolled?.count ?? 0 };
-    })
-  );
+  // One grouped query instead of one count per batch.
+  const enrolledCounts = await db
+    .select({ batchId: studentCourses.batchId, count: sql<number>`count(*)::int` })
+    .from(studentCourses)
+    .where(eq(studentCourses.isActive, true))
+    .groupBy(studentCourses.batchId);
+  const enrolledByBatch = new Map(enrolledCounts.map((r) => [r.batchId, r.count]));
+
+  const enriched = result.map((batch) => ({
+    ...batch,
+    enrolledCount: enrolledByBatch.get(batch.id) ?? 0,
+  }));
 
   return NextResponse.json(enriched);
 }
@@ -2149,6 +2167,13 @@ export async function POSTLiveClass(request: Request) {
     return NextResponse.json({ error: first, details: parsed.error.flatten() }, { status: 400 });
   }
 
+  // A link sent without meetMode is stored as a manual link and students are redirected to it,
+  // so it must pass the same allowlist as the manual mode (checked here, not in the shared form schema).
+  const legacyLink = (parsed.data.manualMeetLink || parsed.data.meetingLink || "").trim();
+  if (parsed.data.meetMode === undefined && legacyLink && !isAllowedMeetingLink(legacyLink)) {
+    return NextResponse.json({ error: "Use a Google Meet, Zoom, or Microsoft Teams link" }, { status: 400 });
+  }
+
   if (session!.user.role === "mentor") {
     if (parsed.data.mentorId !== session!.user.id) {
       return NextResponse.json(
@@ -2445,6 +2470,9 @@ export async function PATCHLiveClass(request: Request, id: string) {
   } else if (data.meetingLink !== undefined && !isGoogleManaged(existing.meetStatus)) {
     // Legacy payload without meetMode: treat as a manual link. Never overwrite a Google-managed link.
     const link = data.meetingLink?.trim() || null;
+    if (link && !isAllowedMeetingLink(link)) {
+      return NextResponse.json({ error: "Use a Google Meet, Zoom, or Microsoft Teams link" }, { status: 400 });
+    }
     updateData.meetingLink = link;
     updateData.meetStatus = link ? "manual" : "not_requested";
     manualLinkChanged = !!link && link !== (existing.meetingLink?.trim() ?? "");

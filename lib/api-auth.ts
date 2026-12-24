@@ -53,3 +53,9 @@ export async function resolveOrganisationId(session: Session): Promise<string | 
 
   return row?.organisationId ?? null;
 }
+
+/** Drops the bcrypt hash from a `users` row before it is sent to the browser. */
+export function withoutPassword<T extends { password?: unknown }>(row: T): Omit<T, "password"> {
+  const { password: _password, ...rest } = row;
+  return rest;
+}

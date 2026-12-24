@@ -129,7 +129,7 @@ export async function POST(request: Request) {
   }
 
   // Bind confirm to the order that was created for this lead
-  if (lead.razorpayOrderId && lead.razorpayOrderId !== orderId) {
+  if (!lead.razorpayOrderId || lead.razorpayOrderId !== orderId) {
     return widgetJson(
       ctx,
       request,

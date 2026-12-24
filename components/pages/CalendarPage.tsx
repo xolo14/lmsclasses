@@ -2,8 +2,13 @@
 
 import { useState } from "react";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { LmsCalendar } from "@/components/calendar/LmsCalendar";
+import dynamic from "next/dynamic";
 import { ROLE_ROUTES } from "@/lib/utils";
+
+const LmsCalendar = dynamic(() => import("@/components/calendar/LmsCalendar").then((m) => m.LmsCalendar), {
+  ssr: false,
+  loading: () => <div className="h-64 animate-pulse rounded-md bg-muted" />,
+});
 
 type CalendarRole = "super_admin" | "manager" | "org_admin" | "mentor" | "student";
 

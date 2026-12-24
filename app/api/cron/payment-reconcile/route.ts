@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireCronSecret } from "@/lib/cron-auth";
 import { reconcileStuckSlotPayments } from "@/lib/payments-fulfill";
 import { backfillMissingRecordCourseSlugs } from "@/lib/slug";
 
@@ -12,11 +13,8 @@ export const dynamic = "force-dynamic";
  * Suggested schedule: hourly.
  */
 export async function GET(request: Request) {
-  const auth = request.headers.get("authorization");
-  const secret = process.env.CRON_SECRET?.trim();
-  if (!secret || auth !== `Bearer ${secret}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const unauthorized = requireCronSecret(request);
+  if (unauthorized) return unauthorized;
 
   try {
     const [paymentResult, slugsFixed] = await Promise.all([

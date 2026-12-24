@@ -1,4 +1,5 @@
 import { getPublicCourses } from "@/lib/public-courses";
+import { getSystemSettings, SYSTEM_SETTING_DEFAULTS } from "@/lib/system-settings";
 import { FeaturedCoursesSection } from "@/components/public/FeaturedCoursesSection";
 import { LandingHero } from "@/components/public/LandingHero";
 import { LandingStatsBand } from "@/components/public/LandingStatsBand";
@@ -48,12 +49,16 @@ const features = [
 ];
 
 export default async function LandingPage() {
-  let courses: Awaited<ReturnType<typeof getPublicCourses>> = [];
-  try {
-    courses = await getPublicCourses();
-  } catch (err) {
-    console.error("[landing] getPublicCourses failed:", err);
-  }
+  const [courses, settings] = await Promise.all([
+    getPublicCourses().catch((err) => {
+      console.error("[landing] getPublicCourses failed:", err);
+      return [] as Awaited<ReturnType<typeof getPublicCourses>>;
+    }),
+    getSystemSettings().catch((err) => {
+      console.error("[landing] getSystemSettings failed:", err);
+      return SYSTEM_SETTING_DEFAULTS;
+    }),
+  ]);
 
   const mapped = courses.map(({ demoVideoUrl: _d, ...c }) => ({
     ...c,
@@ -70,7 +75,10 @@ export default async function LandingPage() {
 
   return (
     <>
-      <LandingHero />
+      <LandingHero
+        bootcampTitle={settings.hero_card_title}
+        studentCount={settings.hero_card_student_count}
+      />
       <FeaturedCoursesSection courses={mapped} />
       <LandingStatsBand />
 

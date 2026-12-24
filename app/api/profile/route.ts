@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
 import { users, organisations } from "@/lib/db/schema";
-import { requireAuth } from "@/lib/api-auth";
+import { requireAuth, withoutPassword } from "@/lib/api-auth";
 import { logAction, getClientIp } from "@/lib/audit";
 import { profileSchema, changePasswordSchema } from "@/lib/validations";
 
@@ -101,5 +101,5 @@ export async function PATCH(request: Request) {
     ipAddress: getClientIp(request),
   });
 
-  return NextResponse.json(user);
+  return NextResponse.json(withoutPassword(user));
 }

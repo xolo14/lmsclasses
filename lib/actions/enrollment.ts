@@ -20,6 +20,9 @@ import {
   type BulkAssignInput,
 } from "@/lib/validations/enrollment";
 import { headers } from "next/headers";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { users } from "@/lib/db/schema";
 
 const ADMIN_ROLES = ["super_admin", "org_admin", "manager"] as const;
 
@@ -110,6 +113,17 @@ export async function getStudentEnrollmentsAction(studentId: string) {
   if (!canManage(actor.role) && actor.userId !== studentId) {
     return { success: false as const, error: "Forbidden" };
   }
+  if (actor.role === "org_admin") {
+    // Org admins may only look at students of their own organisation.
+    const [student] = await db
+      .select({ organisationId: users.organisationId })
+      .from(users)
+      .where(eq(users.id, studentId))
+      .limit(1);
+    if (!actor.organisationId || student?.organisationId !== actor.organisationId) {
+      return { success: false as const, error: "Forbidden" };
+    }
+  }
   const data = await getStudentEnrollmentsRich(studentId);
   return { success: true as const, data };
 }
@@ -141,7 +155,8 @@ export async function listEnrollmentsAction(filters: Parameters<typeof listEnrol
   if (!actor || !canManage(actor.role)) {
     return { success: false as const, error: "Unauthorized" };
   }
-  if (actor.role === "org_admin" && actor.organisationId) {
+  if (actor.role === "org_admin") {
+    if (!actor.organisationId) return { success: false as const, error: "Unauthorized" };
     filters = { ...filters, orgId: actor.organisationId };
   }
   const data = await listEnrollmentsForAdmin(filters);

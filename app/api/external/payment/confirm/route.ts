@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { eq, and, inArray } from "drizzle-orm";
+import { eq, and, inArray, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { partnerLeads } from "@/lib/db/schema";
 import { requireApiKey, finishApiKeyRequest } from "@/lib/api-key-auth";
 import { ApiKeyErrors } from "@/lib/api-key-errors";
 import { externalPaymentConfirmSchema } from "@/lib/validations/partner-lead";
 import { createStudentFromLead } from "@/lib/partner-student-service";
-import { verifyRazorpaySignature } from "@/lib/razorpay";
+import { verifyRazorpaySignature, verifyRazorpayPaymentMatches } from "@/lib/razorpay";
 import { notifyPartnerWebhook } from "@/lib/partner-webhook";
 import { logAction } from "@/lib/audit";
 import { getAppUrl } from "@/lib/app-url";
@@ -167,7 +167,9 @@ export async function POST(request: Request) {
           { requestBody: body, leadId }
         );
       }
-      if (lead.paymentOrderId && lead.paymentOrderId !== orderId) {
+      // The order must be the one create-order issued for THIS lead. Without this a valid
+      // signature from any other payment on the account could be replayed against a new lead.
+      if (!lead.paymentOrderId || lead.paymentOrderId !== orderId) {
         return finishApiKeyRequest(
           ctx,
           ENDPOINT,
@@ -180,6 +182,31 @@ export async function POST(request: Request) {
           ctx,
           ENDPOINT,
           ApiKeyErrors.paymentInvalid("Razorpay signature verification failed"),
+          { requestBody: body, leadId }
+        );
+      }
+      // Never trust the amount in the request body: ask Razorpay what was actually paid.
+      const verified = await verifyRazorpayPaymentMatches({
+        razorpayPaymentId: payId,
+        razorpayOrderId: orderId,
+        expectedAmountRupees: lead.courseFee ?? amount / 100,
+      });
+      if (!verified.ok) {
+        return finishApiKeyRequest(ctx, ENDPOINT, ApiKeyErrors.paymentInvalid(verified.reason), {
+          requestBody: body,
+          leadId,
+        });
+      }
+      const [reused] = await db
+        .select({ id: partnerLeads.id })
+        .from(partnerLeads)
+        .where(and(eq(partnerLeads.paymentId, payId), ne(partnerLeads.id, leadId)))
+        .limit(1);
+      if (reused) {
+        return finishApiKeyRequest(
+          ctx,
+          ENDPOINT,
+          ApiKeyErrors.paymentInvalid("This payment has already been used"),
           { requestBody: body, leadId }
         );
       }

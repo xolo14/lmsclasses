@@ -119,17 +119,32 @@ export async function GETTrash() {
   });
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function POSTTrashRestore(request: Request) {
   const { error, session } = await requireAuth(["super_admin", "manager"]);
   if (error) return error;
 
-  const { entityType, id } = (await request.json()) as { entityType: TrashEntityType; id: string };
+  const body = (await request.json().catch(() => null)) as { entityType?: unknown; id?: unknown } | null;
+  if (typeof body?.entityType !== "string" || typeof body?.id !== "string" || !UUID_RE.test(body.id)) {
+    return NextResponse.json({ error: "Invalid restore request" }, { status: 400 });
+  }
+  const entityType = body.entityType as TrashEntityType;
+  const id = body.id;
 
-  if (entityType === "student") {
-    await db.update(users).set({ deletedAt: null, isActive: true }).where(eq(users.id, id));
-    await db.update(studentCourses).set({ isActive: true }).where(eq(studentCourses.studentId, id));
-  } else if (entityType === "manager" || entityType === "mentor") {
-    await db.update(users).set({ deletedAt: null, isActive: true }).where(eq(users.id, id));
+  if (entityType === "student" || entityType === "manager" || entityType === "mentor") {
+    // Only revive a trashed user of the requested role — never an arbitrary (e.g. disabled admin) account.
+    const [restored] = await db
+      .update(users)
+      .set({ deletedAt: null, isActive: true })
+      .where(and(eq(users.id, id), eq(users.role, entityType), isNotNull(users.deletedAt)))
+      .returning({ id: users.id });
+    if (!restored) {
+      return NextResponse.json({ error: "Item not found in trash" }, { status: 404 });
+    }
+    if (entityType === "student") {
+      await db.update(studentCourses).set({ isActive: true }).where(eq(studentCourses.studentId, id));
+    }
   } else if (entityType === "organisation") {
     const { restoreOrganisationCascade } = await import("@/lib/organisation-cascade");
     await restoreOrganisationCascade(id);

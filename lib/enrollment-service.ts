@@ -252,7 +252,7 @@ export async function assignCoursesToStudent(
     return { enrolled: [], skipped: [], errors: ["Student has no organisation"] };
   }
 
-  if (actor.role === "org_admin" && actor.organisationId && student.organisationId !== actor.organisationId) {
+  if (actor.role === "org_admin" && (!actor.organisationId || student.organisationId !== actor.organisationId)) {
     return { enrolled: [], skipped: [], errors: ["Cannot assign courses to students outside your organisation"] };
   }
 

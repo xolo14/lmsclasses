@@ -1,4 +1,4 @@
-import { Outfit, DM_Serif_Display, JetBrains_Mono } from "next/font/google";
+import { Outfit, JetBrains_Mono } from "next/font/google";
 
 export const fontSans = Outfit({
   subsets: ["latin"],
@@ -7,17 +7,11 @@ export const fontSans = Outfit({
   weight: ["400", "500", "600", "700"],
 });
 
-export const fontDisplay = DM_Serif_Display({
-  subsets: ["latin"],
-  display: "swap",
-  variable: "--font-dm-serif",
-  weight: ["400"],
-  style: ["normal", "italic"],
-});
-
 export const fontMono = JetBrains_Mono({
   subsets: ["latin"],
   display: "swap",
   variable: "--font-jetbrains",
+  // Used for small labels in the portals only — not worth a preload on every page.
+  preload: false,
   weight: ["400", "500"],
 });

@@ -104,6 +104,13 @@ export async function createStudentFromWidgetLead(
       .limit(1);
 
     if (existingUser) {
+      // A lead must never touch a staff/admin account: the branches below reset the password
+      // and can rewrite the role to "student". Those need a human to sort out.
+      if (existingUser.role !== "student") {
+        throw new Error(
+          "This email belongs to a non-student account. Enroll this lead manually from the admin panel."
+        );
+      }
       studentId = existingUser.id;
       const needsReactivation = existingUser.deletedAt !== null || !existingUser.isActive;
 

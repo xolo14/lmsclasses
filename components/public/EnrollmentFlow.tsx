@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
-import { motion } from "framer-motion";
 import { CheckCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +13,6 @@ import {
 } from "@/components/ui/dialog";
 import { RegistrationModal } from "@/components/public/RegistrationModal";
 import { trackGoogleAdsPurchase } from "@/lib/google-ads";
-import { trackMetaPurchase } from "@/lib/meta-pixel";
 import type { StudentRegistrationInput } from "@/lib/validations/public-enrollment";
 
 type FlowState =
@@ -149,7 +147,6 @@ export function EnrollmentFlow({ courseId, courseTitle, price, trigger }: Enroll
       setDoneLmsId(data.user.lmsId);
       setState("DONE");
       trackGoogleAdsPurchase(paymentData.razorpayPaymentId);
-      trackMetaPurchase(paymentData.razorpayPaymentId, price);
     } catch {
       setBannerError(
         `Account creation failed. Your payment was recorded. Contact support with payment ID: ${paymentData.razorpayPaymentId}`
@@ -215,13 +212,9 @@ export function EnrollmentFlow({ courseId, courseTitle, price, trigger }: Enroll
       <Dialog open={state === "DONE"} onOpenChange={() => {}}>
         <DialogContent className="border-swiss-black/10 bg-swiss-white text-center text-swiss-black">
           <DialogHeader>
-            <motion.div
-              initial={{ scale: 0, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              className="mx-auto mb-4"
-            >
+            <div className="mx-auto mb-4 animate-in fade-in zoom-in-0 duration-300">
               <CheckCircle className="mx-auto h-16 w-16 text-status-green" />
-            </motion.div>
+            </div>
             <DialogTitle className="text-xl">Welcome to LMSClasses! 🎓</DialogTitle>
           </DialogHeader>
           <p className="text-swiss-muted">

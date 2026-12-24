@@ -1,29 +1,13 @@
 import { NextResponse } from "next/server";
-import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { systemSettings } from "@/lib/db/schema";
 import { requireAuth } from "@/lib/api-auth";
 import { logAction, getClientIp } from "@/lib/audit";
-
-const DEFAULTS = {
-  hero_card_title: "Full Stack Bootcamp",
-  hero_card_subtitle: "12 weeks · Live + Recorded",
-  hero_card_student_count: "500+",
-  hero_card_student_label: "Active Students",
-  hero_card_live_badge: "Live class starting soon",
-  hero_card_btn_text: "Join Live Class",
-};
+import { SYSTEM_SETTING_DEFAULTS as DEFAULTS, getSystemSettings } from "@/lib/system-settings";
 
 export async function GET() {
   try {
-    const rows = await db.select().from(systemSettings);
-    const settings = { ...DEFAULTS };
-    for (const row of rows) {
-      if (row.key in DEFAULTS) {
-        settings[row.key as keyof typeof DEFAULTS] = row.value;
-      }
-    }
-    return NextResponse.json(settings);
+    return NextResponse.json(await getSystemSettings());
   } catch (error: any) {
     console.error("[system-settings] GET failed:", error);
     return NextResponse.json({ error: "Failed to load system settings" }, { status: 500 });
