@@ -33,6 +33,7 @@ export function AddPagesApiKeyModal({ open, onOpenChange }: AddPagesApiKeyModalP
   const [name, setName] = useState("");
   const [environment, setEnvironment] = useState<"live" | "test">("live");
   const [selected, setSelected] = useState<string[]>([]);
+  const [readOnly, setReadOnly] = useState(false);
   const [error, setError] = useState("");
   const [generated, setGenerated] = useState<GeneratedKey | null>(null);
   const [copied, setCopied] = useState(false);
@@ -42,6 +43,7 @@ export function AddPagesApiKeyModal({ open, onOpenChange }: AddPagesApiKeyModalP
       setName("");
       setEnvironment("live");
       setSelected([]);
+      setReadOnly(false);
       setError("");
       setGenerated(null);
       setCopied(false);
@@ -62,6 +64,7 @@ export function AddPagesApiKeyModal({ open, onOpenChange }: AddPagesApiKeyModalP
           name,
           environment,
           pages: selected,
+          readOnly,
         }),
       });
       const json = await res.json();
@@ -130,7 +133,7 @@ export function AddPagesApiKeyModal({ open, onOpenChange }: AddPagesApiKeyModalP
               Other platforms send{" "}
               <code className="font-mono">Authorization: Bearer {"<key>"}</code> to{" "}
               <code className="font-mono">{generated.pagesEndpoint}/{"{page}"}</code>.
-              Selected pages can be read and written.
+              Selected pages can be read{readOnly ? " only" : " and written"}.
             </p>
           </div>
           <DialogFooter>
@@ -197,6 +200,20 @@ export function AddPagesApiKeyModal({ open, onOpenChange }: AddPagesApiKeyModalP
               ))}
             </div>
           </div>
+          <label className="flex items-start gap-2 rounded-md border border-border px-3 py-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={readOnly}
+              onChange={(e) => setReadOnly(e.target.checked)}
+            />
+            <span>
+              Read-only key
+              <span className="block text-xs text-muted-foreground">
+                The other platform can view the selected pages but cannot create, edit or delete anything.
+              </span>
+            </span>
+          </label>
           {error && <p className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter>

@@ -87,6 +87,7 @@ export function EditHrJobModal({ open, onOpenChange, job }: EditHrJobModalProps)
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hr-jobs-live"] });
       queryClient.invalidateQueries({ queryKey: ["hr-jobs-previous"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] });
       onOpenChange(false);
     },
   });

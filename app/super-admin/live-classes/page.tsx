@@ -96,6 +96,7 @@ export default function LiveClassesPage() {
     mutationFn: (id: string) => fetch(`/api/live-classes/${id}`, { method: "DELETE" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["live-classes"] });
+      queryClient.invalidateQueries({ queryKey: ["trash"] });
     },
   });
 

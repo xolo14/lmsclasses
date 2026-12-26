@@ -71,11 +71,18 @@ export async function POST(request: Request) {
     const [existing] = await db
       .select()
       .from(coupons)
-      .where(and(eq(coupons.code, code), isNull(coupons.deletedAt)))
+      .where(eq(coupons.code, code))
       .limit(1);
 
     if (existing) {
-      return NextResponse.json({ error: "Coupon code already exists" }, { status: 409 });
+      return NextResponse.json(
+        {
+          error: existing.deletedAt
+            ? "This code belongs to a coupon in Trash. Restore it or delete it permanently first."
+            : "Coupon code already exists",
+        },
+        { status: 409 }
+      );
     }
 
     const [coupon] = await db

@@ -111,14 +111,46 @@ export function BulkImportModal({
       reader.onload = (evt) => {
         try {
           const data = new Uint8Array(evt.target?.result as ArrayBuffer);
-          const workbook = XLSX.read(data, { type: "array" });
-          
+          // cellNF keeps each cell's number format so date cells can be told apart from plain numbers.
+          const workbook = XLSX.read(data, { type: "array", cellNF: true });
+
           if (workbook.SheetNames.length === 0) {
             throw new Error("No worksheets found in this Excel file.");
           }
-          
+
           const firstSheetName = workbook.SheetNames[0];
           const worksheet = workbook.Sheets[firstSheetName];
+
+          // Date cells are stored as serial numbers. Send them as ISO text built from the
+          // serial itself (no Date object, so the browser timezone cannot shift the day).
+          // CSV has no real date cells: the parser guesses month-first, so for CSV the
+          // original text is sent instead and the server reads it day-first.
+          const isCsv = /\.csv$/i.test(selectedFile.name);
+          const rawSheet = isCsv
+            ? (() => {
+                const rawBook = XLSX.read(data, { type: "array", raw: true });
+                return rawBook.Sheets[rawBook.SheetNames[0]];
+              })()
+            : null;
+          const pad = (n: number) => String(n).padStart(2, "0");
+          for (const addr of Object.keys(worksheet)) {
+            if (addr.startsWith("!")) continue;
+            const cell = worksheet[addr];
+            if (cell?.t !== "n" || !cell.z || !XLSX.SSF.is_date(cell.z)) continue;
+            if (rawSheet) {
+              worksheet[addr] = { t: "s", v: String(rawSheet[addr]?.v ?? cell.w ?? cell.v) };
+              continue;
+            }
+            const p = XLSX.SSF.parse_date_code(cell.v);
+            if (!p) continue;
+            const datePart = `${p.y}-${pad(p.m)}-${pad(p.d)}`;
+            const hasTime = p.H || p.M || p.S;
+            worksheet[addr] = {
+              t: "s",
+              v: hasTime ? `${datePart}T${pad(p.H)}:${pad(p.M)}:${pad(p.S)}Z` : datePart,
+            };
+          }
+
           const rawJson = XLSX.utils.sheet_to_json<any>(worksheet);
 
           if (rawJson.length === 0) {

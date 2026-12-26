@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "crypto";
-import { and, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { apiKeys, recordCourses, widgetLeads } from "@/lib/db/schema";
 import type { WidgetLead } from "@/lib/db/schema";
@@ -57,6 +57,9 @@ export async function resendPaymentLink(
   const [lead] = await db.select().from(widgetLeads).where(eq(widgetLeads.id, leadId)).limit(1);
   if (!lead) throw new Error("Lead not found");
   if (lead.convertedToStudent) throw new Error("Lead is already converted");
+  if (lead.paymentStatus === "completed") {
+    throw new Error("Payment already received for this lead — convert it instead of sending a new link");
+  }
 
   const [course] = await db
     .select({ price: recordCourses.price, title: recordCourses.title })
@@ -208,6 +211,23 @@ export async function updateWidgetLeadStatus(
   return updated;
 }
 
+/** True when the same person already holds a converted lead for the same course (a retry that succeeded). */
+async function enrolledThroughAnotherLead(lead: WidgetLead): Promise<boolean> {
+  const [other] = await db
+    .select({ id: widgetLeads.id })
+    .from(widgetLeads)
+    .where(
+      and(
+        ne(widgetLeads.id, lead.id),
+        eq(widgetLeads.courseId, lead.courseId),
+        eq(widgetLeads.convertedToStudent, true),
+        sql`lower(${widgetLeads.email}) = ${lead.email.trim().toLowerCase()}`
+      )
+    )
+    .limit(1);
+  return !!other;
+}
+
 export async function processDelayedFollowUpEmails(): Promise<number> {
   const cutoff = new Date(Date.now() - FOLLOW_UP_DELAY_MS);
 
@@ -227,6 +247,14 @@ export async function processDelayedFollowUpEmails(): Promise<number> {
   let sent = 0;
   for (const lead of leads) {
     try {
+      // They retried and got in: no reminder, and stop considering this lead.
+      if (await enrolledThroughAnotherLead(lead)) {
+        await db
+          .update(widgetLeads)
+          .set({ followUpEmailSentAt: new Date(), updatedAt: new Date() })
+          .where(eq(widgetLeads.id, lead.id));
+        continue;
+      }
       const paymentUrl = buildRepayUrl(lead.id);
       await sendPaymentFailedFollowUpEmail({
         to: lead.email,
@@ -252,6 +280,9 @@ export async function getRepayCheckout(leadId: string, sig: string) {
   const [lead] = await db.select().from(widgetLeads).where(eq(widgetLeads.id, leadId)).limit(1);
   if (!lead) throw new Error("Lead not found");
   if (lead.convertedToStudent) throw new Error("Already enrolled");
+  if (await enrolledThroughAnotherLead(lead)) {
+    throw new Error("You are already enrolled in this course. Please log in to your portal.");
+  }
 
   const [course] = await db
     .select({ price: recordCourses.price, title: recordCourses.title })
@@ -259,6 +290,10 @@ export async function getRepayCheckout(leadId: string, sig: string) {
     .where(eq(recordCourses.id, lead.courseId))
     .limit(1);
   if (!course) throw new Error("Course not found");
+
+  if (lead.paymentStatus === "completed") {
+    throw new Error("Payment already received. Please contact support to complete your enrollment.");
+  }
 
   const price = parseFloat(course.price);
   let orderId = lead.razorpayOrderId;

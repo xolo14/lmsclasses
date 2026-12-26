@@ -244,12 +244,45 @@ export function CertificatesAdminPage({ portal }: { portal: "super-admin" | "org
   }));
 
   useEffect(() => {
-    void fetch("/api/certificates/auto-issue/process", { method: "POST" }).then(() => {
-      queryClient.invalidateQueries({ queryKey: ["cert-issued"] });
-      queryClient.invalidateQueries({ queryKey: ["cert-templates"] });
-      queryClient.invalidateQueries({ queryKey: ["cert-analytics"] });
-    });
-  }, [queryClient]);
+    // Run the auto-issue processor at most once per 10 minutes per browser session,
+    // and only refetch the lists when it actually issued or unlocked something.
+    const storageKey = `cert-auto-issue-last-run:${portal}`;
+    const readLastRun = () => {
+      try {
+        return Number(sessionStorage.getItem(storageKey)) || 0;
+      } catch {
+        return 0;
+      }
+    };
+    const writeLastRun = (value: number | null) => {
+      try {
+        if (value === null) sessionStorage.removeItem(storageKey);
+        else sessionStorage.setItem(storageKey, String(value));
+      } catch {
+        // sessionStorage unavailable: the processor simply runs on each visit.
+      }
+    };
+
+    if (Date.now() - readLastRun() < 10 * 60 * 1000) return;
+    // Stamp before the request so a remount while it is in flight does not start a second run.
+    writeLastRun(Date.now());
+
+    void fetch("/api/certificates/auto-issue/process", { method: "POST" })
+      .then(async (res) => {
+        if (!res.ok) {
+          writeLastRun(null);
+          return;
+        }
+        const result = (await res.json().catch(() => null)) as
+          | { issued?: number; unlocked?: number }
+          | null;
+        if (!result || !((result.issued ?? 0) > 0 || (result.unlocked ?? 0) > 0)) return;
+        queryClient.invalidateQueries({ queryKey: ["cert-issued"] });
+        queryClient.invalidateQueries({ queryKey: ["cert-templates"] });
+        queryClient.invalidateQueries({ queryKey: ["cert-analytics"] });
+      })
+      .catch(() => writeLastRun(null));
+  }, [queryClient, portal]);
 
   return (
     <div className="space-y-6">

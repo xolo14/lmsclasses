@@ -10,6 +10,8 @@ export const createApiKeySchema = z
     courseId: z.string().uuid().optional(),
     allowedCourses: z.array(z.string().uuid()).optional().default([]),
     pages: z.array(z.enum(API_PAGE_IDS)).optional().default([]),
+    /** Pages keys only: the key can read the selected pages but not create, edit or delete. */
+    readOnly: z.boolean().optional().default(false),
     permissions: z.array(z.enum(API_PERMISSIONS)).min(1).optional(),
     allowedPaymentGateway: z.enum(["razorpay", "manual", "any"]).optional().default("any"),
     widgetDomainsAllowed: z.array(z.string()).optional().default([]),

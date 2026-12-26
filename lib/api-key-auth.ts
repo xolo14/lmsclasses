@@ -12,7 +12,7 @@ import {
   courseAllowed,
 } from "@/lib/api-key-service";
 import type { ApiPageId, ApiPermission } from "@/lib/api-key-types";
-import { DEFAULT_RATE_LIMIT, isApiPageId, pagePermission } from "@/lib/api-key-types";
+import { DEFAULT_RATE_LIMIT, isApiPageId, isReadOnlyPagesKey, pagePermission } from "@/lib/api-key-types";
 import { getClientIp } from "@/lib/audit";
 
 export type ApiKeyContext = {
@@ -150,6 +150,13 @@ export async function requireApiPage(
   }
   const auth = await requireApiKey(request, pagePermission(page), endpoint);
   if (auth.error) return auth;
+  if (request.method !== "GET" && request.method !== "HEAD" && isReadOnlyPagesKey(auth.context!.apiKey)) {
+    const denied = NextResponse.json(
+      { error: "READ_ONLY_KEY", message: "This API key can only read pages." },
+      { status: 403 }
+    );
+    return { error: await finishApiKeyRequest(auth.context!, endpoint, denied, { error: "READ_ONLY_KEY" }) };
+  }
   return { ...auth, page };
 }
 

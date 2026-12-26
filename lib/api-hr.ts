@@ -354,11 +354,26 @@ export async function POSTHrCompleteRegistration(request: Request) {
   }
 }
 
+/** Close this HR's active postings whose application deadline has passed. */
+async function closeExpiredJobsForHr(hrId: string) {
+  await db
+    .update(jobPostings)
+    .set({ status: "closed", active: false, updatedAt: new Date() })
+    .where(
+      and(
+        eq(jobPostings.hrId, hrId),
+        lte(jobPostings.applicationDeadline, new Date()),
+        eq(jobPostings.status, "active")
+      )
+    );
+}
+
 export async function GETHrDashboard() {
   const { error, session } = await requireAuth(["hr"]);
   if (error) return error;
 
   const hrId = session!.user.id;
+  await closeExpiredJobsForHr(hrId);
   const monthStart = new Date();
   monthStart.setDate(1);
   monthStart.setHours(0, 0, 0, 0);
@@ -408,6 +423,7 @@ export async function GETHrDashboard() {
 export async function GETHrLiveJobs() {
   const { error, session } = await requireAuth(["hr"]);
   if (error) return error;
+  await closeExpiredJobsForHr(session!.user.id);
   const jobs = await db
     .select()
     .from(jobPostings)
@@ -655,10 +671,7 @@ export async function GETHrPreviousJobs() {
   const { error, session } = await requireAuth(["hr"]);
   if (error) return error;
 
-  await db
-    .update(jobPostings)
-    .set({ status: "closed", active: false, updatedAt: new Date() })
-    .where(and(eq(jobPostings.hrId, session!.user.id), lte(jobPostings.applicationDeadline, new Date()), eq(jobPostings.status, "active")));
+  await closeExpiredJobsForHr(session!.user.id);
 
   const jobs = await db
     .select({
@@ -716,9 +729,12 @@ export async function PATCHHrApplicationStatus(request: Request) {
   const id = body.id as string;
   const status = body.status as "pending" | "shortlisted" | "rejected";
   if (!id || !status) return NextResponse.json({ error: "id and status required" }, { status: 400 });
+  if (!["pending", "shortlisted", "rejected"].includes(status)) {
+    return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+  }
 
   const [app] = await db
-    .select({ id: jobApplications.id, jobId: jobApplications.jobId })
+    .select({ id: jobApplications.id, jobId: jobApplications.jobId, status: jobApplications.status })
     .from(jobApplications)
     .where(eq(jobApplications.id, id))
     .limit(1);
@@ -742,8 +758,12 @@ export async function PATCHHrApplicationStatus(request: Request) {
     .from(jobPostings)
     .where(eq(jobPostings.id, app.jobId))
     .limit(1);
+  // Only notify the applicant when the status really changed (repeat clicks must not re-send).
+  const statusChanged = app.status !== status;
   try {
-    if (status === "shortlisted") {
+    if (!statusChanged) {
+      // no email
+    } else if (status === "shortlisted") {
       await sendApplicationShortlistedEmail({
         email: updated.email,
         applicantName: updated.fullName,
@@ -809,9 +829,11 @@ export async function GETJobBoard(request: Request) {
     .set({ status: "closed", active: false, updatedAt: new Date() })
     .where(and(lte(jobPostings.applicationDeadline, new Date()), eq(jobPostings.status, "active")));
 
+  // Postings of a disabled HR account are hidden (hrUsers is joined in both queries below).
   const where = and(
     eq(jobPostings.status, "active"),
     eq(jobPostings.active, true),
+    sql`${hrUsers.isActive} is not false`,
     q
       ? or(
           sql`${jobPostings.title} ilike ${`%${q}%`}`,
@@ -823,6 +845,7 @@ export async function GETJobBoard(request: Request) {
   const [totalRow] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(jobPostings)
+    .innerJoin(hrUsers, eq(jobPostings.hrId, hrUsers.id))
     .where(where);
 
   const rows = await db
@@ -842,6 +865,7 @@ export async function GETJobBoard(request: Request) {
       createdAt: jobPostings.createdAt,
     })
     .from(jobPostings)
+    .innerJoin(hrUsers, eq(jobPostings.hrId, hrUsers.id))
     .where(where)
     .orderBy(desc(jobPostings.createdAt))
     .limit(pageSize)
@@ -914,12 +938,24 @@ export async function POSTStudentJobApplication(request: Request) {
   if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
 
   const [job] = await db
-    .select({ id: jobPostings.id, status: jobPostings.status, applicationDeadline: jobPostings.applicationDeadline })
+    .select({
+      id: jobPostings.id,
+      status: jobPostings.status,
+      applicationDeadline: jobPostings.applicationDeadline,
+      hrIsActive: hrUsers.isActive,
+    })
     .from(jobPostings)
+    .innerJoin(hrUsers, eq(jobPostings.hrId, hrUsers.id))
     .where(eq(jobPostings.id, parsed.data.jobId))
     .limit(1);
   if (!job || job.status !== "active" || job.applicationDeadline < new Date()) {
     return NextResponse.json({ error: "Job is no longer accepting applications." }, { status: 400 });
+  }
+  if (job.hrIsActive === false) {
+    return NextResponse.json(
+      { error: "This job is unavailable because the recruiter's account has been disabled." },
+      { status: 400 }
+    );
   }
   const [exists] = await db
     .select({ id: jobApplications.id })

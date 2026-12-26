@@ -164,7 +164,7 @@ export async function POST(request: Request) {
     const [existing] = await db
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.email, email), isNull(users.deletedAt)))
+      .where(eq(users.email, email)) // includes trashed accounts: the email column is unique
       .limit(1);
     if (existing) {
       return NextResponse.json({ error: "Email already registered" }, { status: 409 });

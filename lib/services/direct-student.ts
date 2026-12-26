@@ -3,6 +3,7 @@ import { customAlphabet } from "nanoid";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { batches, liveCourses, studentCourses, users } from "@/lib/db/schema";
+import { batchFullError } from "@/lib/batch-capacity";
 import { sendStudentWelcomeWithAudit, type EmailAuditActor } from "@/lib/services/welcome-email-audit";
 import type { DirectStudentInput } from "@/lib/validations/super-admin-student";
 
@@ -40,7 +41,7 @@ export async function createDirectEnrolledStudent(
   const [existing] = await db
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.email, email), isNull(users.deletedAt)))
+    .where(eq(users.email, email)) // includes trashed accounts: the email column is unique
     .limit(1);
   if (existing) throw new DirectStudentError("Email already registered", 409);
 
@@ -63,6 +64,8 @@ export async function createDirectEnrolledStudent(
     )
     .limit(1);
   if (!batch) throw new DirectStudentError("Invalid batch for selected course", 400);
+  const fullError = await batchFullError(batch.id);
+  if (fullError) throw new DirectStudentError(fullError, 409);
 
   const lmsId = await createUniqueLmsId();
   const hashedPassword = await bcrypt.hash(data.password, 12);

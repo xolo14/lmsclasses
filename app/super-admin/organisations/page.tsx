@@ -41,7 +41,10 @@ export default function OrganisationsPage() {
 
   const deleteOrg = useMutation({
     mutationFn: (id: string) => fetch(`/api/organisations/${id}`, { method: "DELETE" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["organisations"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["organisations"] });
+      queryClient.invalidateQueries({ queryKey: ["trash"] });
+    },
   });
 
   const columns: ColumnDef<Org>[] = [

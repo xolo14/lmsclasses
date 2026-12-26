@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VideoPlayerModal } from "@/components/student/VideoPlayerModal";
 import { prefetchVideoUrl } from "@/lib/video-prefetch";
 import { formatDate, formatDateTime } from "@/lib/utils";
+import { classStartMs, classStillRelevant, countdownLabel, joinWindowOpen } from "@/lib/live-class-window";
 import {
   liveClassHasAnyRecording,
   liveRecordingDisplayTitle,
@@ -81,35 +82,7 @@ function sourceLabel(source: string) {
   return "Organisation";
 }
 
-/** Students may join 10 min before start until 30 min after the scheduled end (mirrors the join route). */
-const JOIN_OPENS_BEFORE_MS = 10 * 60_000;
-const JOIN_CLOSES_AFTER_MS = 30 * 60_000;
-
 type LiveClassRow = CourseContent["liveClasses"][number];
-
-function classEnd(cls: LiveClassRow): number {
-  return new Date(cls.scheduledAt).getTime() + (cls.duration ?? 60) * 60_000;
-}
-
-function joinWindowOpen(cls: LiveClassRow, now: number): boolean {
-  if (cls.status === "cancelled" || cls.status === "completed") return false;
-  if (cls.status === "live") return true;
-  const start = new Date(cls.scheduledAt).getTime();
-  return now >= start - JOIN_OPENS_BEFORE_MS && now <= classEnd(cls) + JOIN_CLOSES_AFTER_MS;
-}
-
-function countdownLabel(cls: LiveClassRow, now: number): string {
-  if (cls.status === "live") return "Live now";
-  const diff = new Date(cls.scheduledAt).getTime() - now;
-  if (diff <= 0) return "Starting now";
-  const mins = Math.floor(diff / 60_000);
-  const days = Math.floor(mins / 1440);
-  const hours = Math.floor((mins % 1440) / 60);
-  const rem = mins % 60;
-  if (days > 0) return `Starts in ${days}d ${hours}h`;
-  if (hours > 0) return `Starts in ${hours}h ${rem}m`;
-  return `Starts in ${Math.max(1, rem)} min`;
-}
 
 function joinHref(cls: LiveClassRow): string {
   return `/api/live-classes/${cls.id}/join`;
@@ -230,9 +203,15 @@ export function StudentCourseDetail({
     return () => clearInterval(t);
   }, []);
 
-  const nextClass = displayedLiveClasses
-    .filter((cls) => (cls.status === "scheduled" || cls.status === "live") && classEnd(cls) + JOIN_CLOSES_AFTER_MS > now)
-    .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())[0];
+  // Upcoming classes first (soonest on top), then past classes (most recent on top).
+  const upcomingClasses = displayedLiveClasses
+    .filter((cls) => classStillRelevant(cls, now))
+    .sort((a, b) => classStartMs(a) - classStartMs(b));
+  const pastClasses = displayedLiveClasses
+    .filter((cls) => !classStillRelevant(cls, now))
+    .sort((a, b) => classStartMs(b) - classStartMs(a));
+  const orderedLiveClasses = [...upcomingClasses, ...pastClasses];
+  const nextClass = upcomingClasses[0];
 
   const defaultTab =
     courseType === "record"
@@ -255,7 +234,9 @@ export function StudentCourseDetail({
           )}
           {courseType === "live" && (
             <>
-              <span>{content.liveClasses.length} live classes</span>
+              <span>
+                {upcomingClasses.length} upcoming · {pastClasses.length} past classes
+              </span>
               <span>{liveRecordingCount} live recordings</span>
             </>
           )}
@@ -378,8 +359,15 @@ export function StudentCourseDetail({
                       </tr>
                     </thead>
                     <tbody>
-                      {displayedLiveClasses.map((cls) => (
-                        <tr key={cls.id} className="border-t">
+                      {orderedLiveClasses.map((cls, i) => (
+                        <tr
+                          key={cls.id}
+                          className={
+                            i === upcomingClasses.length && i > 0
+                              ? "border-t-4 border-muted"
+                              : "border-t"
+                          }
+                        >
                           <td className="p-3">{cls.title}</td>
                           <td className="p-3">{formatDateTime(cls.scheduledAt)}</td>
                           <td className="p-3">{cls.duration ?? 60} min</td>
@@ -387,8 +375,11 @@ export function StudentCourseDetail({
                             {cls.status === "live" && (
                               <Badge className="animate-pulse bg-red-500/20 text-red-400">LIVE NOW</Badge>
                             )}
-                            {cls.status === "scheduled" && (
+                            {cls.status === "scheduled" && classStillRelevant(cls, now) && (
                               <Badge className="bg-amber-500/20 text-amber-400">Upcoming</Badge>
+                            )}
+                            {cls.status === "scheduled" && !classStillRelevant(cls, now) && (
+                              <Badge variant="secondary">Ended</Badge>
                             )}
                             {cls.status === "completed" && !liveClassHasAnyRecording(cls) && (
                               <Badge variant="secondary">Recording Pending</Badge>
@@ -401,7 +392,7 @@ export function StudentCourseDetail({
                             )}
                           </td>
                           <td className="p-3">
-                            {cls.status === "scheduled" && !joinWindowOpen(cls, now) && (
+                            {cls.status === "scheduled" && classStillRelevant(cls, now) && !joinWindowOpen(cls, now) && (
                               <>
                                 <Button size="sm" variant="outline" asChild>
                                   <a href={icsHref(cls)}>

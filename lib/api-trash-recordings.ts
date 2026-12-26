@@ -19,6 +19,7 @@ import { readApiJson } from "@/lib/api-url-transport";
 import { clearAllTrashImmediate, TRASH_RETENTION_DAYS, type TrashEntityType } from "@/lib/trash";
 import { hasClassRecordingAccess } from "@/lib/content-access";
 import { mentorHasCourseAccess } from "@/lib/mentor-courses";
+import { mentorMayAttachVideo } from "@/lib/mentor-video-guard";
 
 const TRASH_TABLES = {
   organisation: { table: organisations, id: organisations.id, label: organisations.name },
@@ -119,6 +120,13 @@ export async function GETTrash() {
   });
 }
 
+async function batchUploadFolder(batchId: string): Promise<string | null> {
+  const { resolveBatchVideoObjectKey } = await import("@/lib/video-upload-server");
+  return resolveBatchVideoObjectKey(batchId, "x.mp4")
+    .then((r) => r.folderName)
+    .catch(() => null);
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POSTTrashRestore(request: Request) {
@@ -143,7 +151,14 @@ export async function POSTTrashRestore(request: Request) {
       return NextResponse.json({ error: "Item not found in trash" }, { status: 404 });
     }
     if (entityType === "student") {
-      await db.update(studentCourses).set({ isActive: true }).where(eq(studentCourses.studentId, id));
+      const { restoreStudentEnrollments } = await import("@/lib/student-restore");
+      const result = await restoreStudentEnrollments(id);
+      if (result.noSeat > 0) {
+        return NextResponse.json({
+          success: true,
+          warning: `Student restored, but ${result.noSeat} enrollment(s) were not re-activated because the organisation has no free seats.`,
+        });
+      }
     }
   } else if (entityType === "organisation") {
     const { restoreOrganisationCascade } = await import("@/lib/organisation-cascade");
@@ -334,6 +349,12 @@ export async function POSTClassRecording(request: Request) {
   if (!batch || batch.deletedAt || batch.courseId !== parsed.data.courseId) {
     return NextResponse.json({ error: "Batch does not belong to this course." }, { status: 400 });
   }
+  if (!(await mentorMayAttachVideo(session!, parsed.data.videoUrl, await batchUploadFolder(parsed.data.batchId)))) {
+    return NextResponse.json(
+      { error: "This video does not belong to your batch. Upload the recording from this page instead." },
+      { status: 403 }
+    );
+  }
 
   try {
     const [recording] = await db
@@ -396,6 +417,15 @@ export async function PATCHClassRecording(request: Request, id: string) {
     .limit(1);
   if (!batch || batch.deletedAt || batch.courseId !== nextCourseId) {
     return NextResponse.json({ error: "Batch does not belong to this course." }, { status: 400 });
+  }
+  if (
+    parsed.data.videoUrl &&
+    !(await mentorMayAttachVideo(session!, parsed.data.videoUrl, await batchUploadFolder(nextBatchId)))
+  ) {
+    return NextResponse.json(
+      { error: "This video does not belong to your batch. Upload the recording from this page instead." },
+      { status: 403 }
+    );
   }
 
   const [recording] = await db

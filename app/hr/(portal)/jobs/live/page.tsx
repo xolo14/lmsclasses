@@ -45,6 +45,7 @@ export default function HrLiveJobsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hr-jobs-live"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] });
       reset({ employmentType: "full_time", openings: 1 });
     },
   });
@@ -61,6 +62,7 @@ export default function HrLiveJobsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hr-jobs-live"] });
       queryClient.invalidateQueries({ queryKey: ["hr-jobs-previous"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] });
     },
   });
 

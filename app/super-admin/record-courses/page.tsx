@@ -46,7 +46,13 @@ export default function RecordCoursesPage() {
 
   const deleteCourse = useMutation({
     mutationFn: (id: string) => fetch(`/api/record-courses/${id}`, { method: "DELETE" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["record-courses"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["record-courses"] });
+      queryClient.invalidateQueries({ queryKey: ["courses"] });
+      queryClient.invalidateQueries({ queryKey: ["demos-courses"] });
+      queryClient.invalidateQueries({ queryKey: ["ongoing-courses"] });
+      queryClient.invalidateQueries({ queryKey: ["trash"] });
+    },
   });
 
   if (isLoading) return <div className="text-muted-foreground">Loading...</div>;

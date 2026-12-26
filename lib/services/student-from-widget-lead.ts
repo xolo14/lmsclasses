@@ -4,7 +4,8 @@ import { db } from "@/lib/db";
 import { recordCourses, studentCourses, users, widgetLeads } from "@/lib/db/schema";
 import type { ApiKey, WidgetLead } from "@/lib/db/schema";
 import { generatePartnerLmsId, generateStudentPassword, generateUsername } from "@/lib/generate-credentials";
-import { sendPartnerStudentCredentialsEmail } from "@/lib/email";
+import { sendEnrollmentConfirmationEmail, sendPartnerStudentCredentialsEmail } from "@/lib/email";
+import { recordLeadSalePayment } from "@/lib/lead-sale-payment";
 import { logAction } from "@/lib/audit";
 import { resolveRedirectUrl } from "@/lib/app-url";
 import { isTestKey } from "@/lib/api-key-service";
@@ -94,6 +95,7 @@ export async function createStudentFromWidgetLead(
   let lmsId = "";
   let created = false;
   let plainPassword = "";
+  let passwordKept = false;
   let shouldEmail = forceWelcomeEmail || apiKey?.sendWelcomeEmail !== false;
 
   try {
@@ -113,6 +115,9 @@ export async function createStudentFromWidgetLead(
       }
       studentId = existingUser.id;
       const needsReactivation = existingUser.deletedAt !== null || !existingUser.isActive;
+      // An active student keeps their password when they buy another course; only a
+      // re-activated (trashed/disabled) account gets new credentials.
+      const resetPassword = needsReactivation || forceWelcomeEmail;
 
       const [enrollment] = await db
         .select({ id: studentCourses.id, isActive: studentCourses.isActive })
@@ -126,6 +131,7 @@ export async function createStudentFromWidgetLead(
         .limit(1);
 
       if (!enrollment) {
+        passwordKept = !resetPassword;
         plainPassword = generateStudentPassword();
         const hashedPassword = await bcrypt.hash(plainPassword, 12);
         await db.insert(studentCourses).values({
@@ -149,7 +155,7 @@ export async function createStudentFromWidgetLead(
                   role: "student",
                 }
               : {}),
-            password: hashedPassword,
+            ...(resetPassword ? { password: hashedPassword } : {}),
             updatedAt: new Date(),
           })
           .where(eq(users.id, studentId));
@@ -161,6 +167,7 @@ export async function createStudentFromWidgetLead(
             .where(eq(users.id, studentId));
         }
       } else if (!enrollment.isActive) {
+        passwordKept = !resetPassword;
         plainPassword = generateStudentPassword();
         const hashedPassword = await bcrypt.hash(plainPassword, 12);
         await db
@@ -186,7 +193,7 @@ export async function createStudentFromWidgetLead(
                   role: "student",
                 }
               : {}),
-            password: hashedPassword,
+            ...(resetPassword ? { password: hashedPassword } : {}),
             updatedAt: new Date(),
           })
           .where(eq(users.id, studentId));
@@ -279,6 +286,13 @@ export async function createStudentFromWidgetLead(
     throw err;
   }
 
+  await recordLeadSalePayment({
+    recordCourseId,
+    amountPaise: lead.amountAttempted,
+    razorpayOrderId: lead.razorpayOrderId,
+    razorpayPaymentId: lead.razorpayPaymentId,
+  });
+
   const [course] = await db
     .select({ title: recordCourses.title })
     .from(recordCourses)
@@ -286,7 +300,19 @@ export async function createStudentFromWidgetLead(
     .limit(1);
 
   let emailSent = false;
-  if (shouldEmail && plainPassword) {
+  if (shouldEmail && passwordKept) {
+    try {
+      await sendEnrollmentConfirmationEmail({
+        to: email,
+        studentName: lead.fullName,
+        courses: [{ title: course?.title ?? lead.courseName, accessLabel: "added to your existing account" }],
+        loginUrl,
+      });
+      emailSent = true;
+    } catch (err) {
+      console.error("[widget-student] email failed:", err);
+    }
+  } else if (shouldEmail && plainPassword) {
     try {
       await sendPartnerStudentCredentialsEmail({
         to: email,

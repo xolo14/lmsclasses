@@ -10,7 +10,7 @@ import {
   hashApiKey,
   extractDisplayPrefix,
 } from "@/lib/api-key-service";
-import { DEFAULT_LEAD_FIELDS, DEFAULT_RATE_LIMIT, RECORDINGS_KEY_PERMISSIONS, WIDGET_KEY_DEFAULT_PERMISSIONS, isPagesApiKey, pagePermission } from "@/lib/api-key-types";
+import { DEFAULT_LEAD_FIELDS, DEFAULT_RATE_LIMIT, RECORDINGS_KEY_PERMISSIONS, WIDGET_KEY_DEFAULT_PERMISSIONS, PAGES_READ_ONLY_PERMISSION, isPagesApiKey, pagePermission } from "@/lib/api-key-types";
 import { serializeApiKey, insertApiKeySafe, selectApiKeysSafe } from "@/lib/api-key-admin";
 import { buildEmbedSnippet } from "@/lib/widget/build-embed-snippet";
 import { generateUniqueFormSlug } from "@/lib/widget/form-slug";
@@ -157,7 +157,10 @@ export async function POST(request: Request) {
     const formSlug = isRecordingsKey || isPagesKey ? null : await generateUniqueFormSlug(data.name);
 
     const defaultPermissions = isPagesKey
-      ? (data.pages ?? []).map((id) => pagePermission(id))
+      ? [
+          ...(data.pages ?? []).map((id) => pagePermission(id)),
+          ...(data.readOnly ? [PAGES_READ_ONLY_PERMISSION] : []),
+        ]
       : data.permissions?.length
         ? data.permissions
         : isRecordingsKey

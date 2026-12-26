@@ -55,7 +55,10 @@ function UsersListPage({
 
   const deleteUser = useMutation({
     mutationFn: (id: string) => fetch(`${apiPath}/${id}`, { method: "DELETE" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [queryKey] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [queryKey] });
+      queryClient.invalidateQueries({ queryKey: ["trash"] });
+    },
   });
 
   const columns: ColumnDef<User>[] = [

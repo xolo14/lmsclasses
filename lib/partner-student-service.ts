@@ -4,7 +4,8 @@ import { db } from "@/lib/db";
 import { apiKeys, partnerLeads, recordCourses, studentCourses, users } from "@/lib/db/schema";
 import type { ApiKey, PartnerLead } from "@/lib/db/schema";
 import { generatePartnerLmsId, generateStudentPassword, generateUsername } from "@/lib/generate-credentials";
-import { sendPartnerStudentCredentialsEmail } from "@/lib/email";
+import { sendEnrollmentConfirmationEmail, sendPartnerStudentCredentialsEmail } from "@/lib/email";
+import { recordLeadSalePayment } from "@/lib/lead-sale-payment";
 import { logAction } from "@/lib/audit";
 import { getAppUrl } from "@/lib/app-url";
 import { resolveCourseByName } from "@/lib/partner-course-service";
@@ -99,6 +100,7 @@ export async function createStudentFromLead(
 
   let studentId: string;
   let plainPassword: string;
+  let passwordKept = false;
   let lmsId: string;
   let created = false;
   let shouldSendEmail = apiKey?.sendWelcomeEmail !== false && !options?.skipEmail;
@@ -113,6 +115,9 @@ export async function createStudentFromLead(
     }
     studentId = existingUser.id;
     const needsReactivation = existingUser.deletedAt !== null || !existingUser.isActive;
+    // An active student keeps their password when they buy another course; only a
+      // re-activated (trashed/disabled) account gets new credentials.
+    const resetPassword = needsReactivation;
 
     const [enrollment] = await db
       .select({ id: studentCourses.id, isActive: studentCourses.isActive })
@@ -126,6 +131,7 @@ export async function createStudentFromLead(
       .limit(1);
 
     if (!enrollment) {
+      passwordKept = !resetPassword;
       await db.insert(studentCourses).values({
         studentId,
         recordCourseId,
@@ -145,11 +151,11 @@ export async function createStudentFromLead(
                 isActive: true,
                 name: lead.name,
                 phone: lead.phone,
-                collegeName: lead.city ?? existingUser.collegeName,
+                collegeName: existingUser.collegeName,
                 role: "student",
               }
             : {}),
-          password: hashedPassword,
+          ...(resetPassword ? { password: hashedPassword } : {}),
           updatedAt: new Date(),
         })
         .where(eq(users.id, studentId));
@@ -162,6 +168,7 @@ export async function createStudentFromLead(
       }
       shouldSendEmail = shouldSendEmail && apiKey?.sendWelcomeEmail !== false;
     } else if (!enrollment.isActive) {
+      passwordKept = !resetPassword;
       plainPassword = generateStudentPassword();
       const hashedPassword = await bcrypt.hash(plainPassword, 12);
       await db
@@ -183,11 +190,11 @@ export async function createStudentFromLead(
                 isActive: true,
                 name: lead.name,
                 phone: lead.phone,
-                collegeName: lead.city ?? existingUser.collegeName,
+                collegeName: existingUser.collegeName,
                 role: "student",
               }
             : {}),
-          password: hashedPassword,
+          ...(resetPassword ? { password: hashedPassword } : {}),
           updatedAt: new Date(),
         })
         .where(eq(users.id, studentId));
@@ -216,7 +223,7 @@ export async function createStudentFromLead(
             isActive: true,
             name: lead.name,
             phone: lead.phone,
-            collegeName: lead.city ?? existingUser.collegeName,
+            collegeName: existingUser.collegeName,
             role: "student",
             password: hashedPassword,
             updatedAt: new Date(),
@@ -242,7 +249,7 @@ export async function createStudentFromLead(
         role: "student",
         lmsId,
         organisationId: null,
-        collegeName: lead.city ?? null,
+        collegeName: null,
       })
       .returning();
 
@@ -266,7 +273,19 @@ export async function createStudentFromLead(
     .limit(1);
 
   let emailSent = false;
-  if (shouldSendEmail) {
+  if (shouldSendEmail && passwordKept) {
+    try {
+      await sendEnrollmentConfirmationEmail({
+        to: email,
+        studentName: lead.name,
+        courses: [{ title: course?.title ?? lead.course, accessLabel: "added to your existing account" }],
+        loginUrl: `${getAppUrl()}/login`,
+      });
+      emailSent = true;
+    } catch (err) {
+      console.error("[partner-student] email failed:", err);
+    }
+  } else if (shouldSendEmail) {
     try {
       await sendPartnerStudentCredentialsEmail({
         to: email,
@@ -280,6 +299,15 @@ export async function createStudentFromLead(
     } catch (err) {
       console.error("[partner-student] email failed:", err);
     }
+  }
+
+  if (lead.paymentStatus === "completed" && (!lead.paymentGateway || lead.paymentGateway === "razorpay")) {
+    await recordLeadSalePayment({
+      recordCourseId,
+      amountPaise: lead.amountPaidPaise,
+      razorpayOrderId: lead.paymentOrderId,
+      razorpayPaymentId: lead.paymentId,
+    });
   }
 
   const now = new Date();

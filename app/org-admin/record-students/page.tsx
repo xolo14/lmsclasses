@@ -13,6 +13,7 @@ import { EditStudentModal } from "@/components/modals/EditStudentModal";
 import { SelectStudentForAssignModal } from "@/components/modals/SelectStudentForAssignModal";
 import { ColumnDef } from "@tanstack/react-table";
 import { formatCurrency } from "@/lib/utils";
+import { fetchAllStudents } from "@/lib/students-client";
 import {
   Dialog,
   DialogContent,
@@ -53,12 +54,7 @@ export default function OrgAdminRecordStudentsPage() {
 
   const { data: students = [] } = useQuery<Student[]>({
     queryKey: ["students", selectedCourse?.id, "record"],
-    queryFn: async () => {
-      const res = await fetch(`/api/students?courseId=${selectedCourse!.id}`);
-      const resData = await res.json();
-      if (!res.ok) return [];
-      return Array.isArray(resData?.data) ? resData.data : [];
-    },
+    queryFn: () => fetchAllStudents({ courseId: selectedCourse!.id }),
     enabled: !!selectedCourse,
   });
 

@@ -107,18 +107,9 @@ function createDb(): Db {
         ON google_connections (is_platform_account) WHERE is_platform_account = true`
     );
 
-    // Secondary mailbox accounts were extra org_admins. Keep only the org's primary adminId.
-    await runIgnored(
-      () => sql`UPDATE users
-        SET is_active = false, deleted_at = NOW(), updated_at = NOW()
-        WHERE role = 'org_admin'
-          AND deleted_at IS NULL
-          AND NOT EXISTS (
-            SELECT 1 FROM organisations o
-            WHERE o.admin_id = users.id
-              AND o.deleted_at IS NULL
-          )`
-    );
+    // (Removed) A one-off cleanup used to run here on every start and move any org admin that was
+    // not an organisation's primary admin to Trash. It has long since done its job; left in place it
+    // re-deleted admins that were restored or added on purpose.
   })();
 
   return drizzle(sql, {

@@ -38,7 +38,7 @@ export async function getApiKeyListSummaries(
       apiKeyId: widgetLeads.apiKeyId,
       totalLeads: sql<number>`count(*)::int`,
       totalConversions: sql<number>`count(*) filter (where ${widgetLeads.convertedToStudent} = true)::int`,
-      totalRevenue: sql<number>`coalesce(sum(${widgetLeads.amountAttempted}) filter (where ${widgetLeads.paymentStatus} = 'completed'), 0)::int`,
+      totalRevenue: sql<number>`coalesce(sum(${widgetLeads.amountAttempted}) filter (where ${widgetLeads.paymentStatus} = 'completed' and ${widgetLeads.razorpayPaymentId} like 'pay\\_%' and ${widgetLeads.razorpayPaymentId} not like 'pay\\_test%'), 0)::int`,
     })
     .from(widgetLeads)
     .where(inArray(widgetLeads.apiKeyId, keyIds))
@@ -81,7 +81,7 @@ export async function getApiKeyStats(keyId: string): Promise<ApiKeyStats | null>
     .select({
       totalLeads: sql<number>`count(*)::int`,
       conversions: sql<number>`count(*) filter (where ${widgetLeads.convertedToStudent} = true)::int`,
-      revenue: sql<number>`coalesce(sum(${widgetLeads.amountAttempted}) filter (where ${widgetLeads.paymentStatus} = 'completed'), 0)::int`,
+      revenue: sql<number>`coalesce(sum(${widgetLeads.amountAttempted}) filter (where ${widgetLeads.paymentStatus} = 'completed' and ${widgetLeads.razorpayPaymentId} like 'pay\\_%' and ${widgetLeads.razorpayPaymentId} not like 'pay\\_test%'), 0)::int`,
       failed: sql<number>`count(*) filter (where ${widgetLeads.paymentStatus} in ('failed', 'cancelled'))::int`,
       initiated: sql<number>`count(*) filter (where ${widgetLeads.paymentStatus} = 'initiated')::int`,
     })
@@ -138,7 +138,7 @@ export async function getWidgetLeadsDashboardStats() {
       totalLeads: sql<number>`count(*)::int`,
       conversions: sql<number>`count(*) filter (where ${widgetLeads.convertedToStudent} = true)::int`,
       failed: sql<number>`count(*) filter (where ${widgetLeads.paymentStatus} in ('failed', 'cancelled'))::int`,
-      revenue: sql<number>`coalesce(sum(${widgetLeads.amountAttempted}) filter (where ${widgetLeads.paymentStatus} = 'completed'), 0)::int`,
+      revenue: sql<number>`coalesce(sum(${widgetLeads.amountAttempted}) filter (where ${widgetLeads.paymentStatus} = 'completed' and ${widgetLeads.razorpayPaymentId} like 'pay\\_%' and ${widgetLeads.razorpayPaymentId} not like 'pay\\_test%'), 0)::int`,
     })
     .from(widgetLeads);
 

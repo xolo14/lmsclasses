@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   batches,
@@ -19,6 +19,7 @@ import {
 import type { AssignCoursesInput, UpdateEnrollmentInput } from "@/lib/validations/enrollment";
 import { logAction } from "@/lib/audit";
 import { hasRecordedAccess } from "@/lib/content-access";
+import { batchFullError } from "@/lib/batch-capacity";
 
 /** Super admin may assign extra courses only to direct/platform students (no organisation). */
 export function isDirectPlatformStudent(student: { organisationId: string | null }): boolean {
@@ -310,6 +311,11 @@ export async function assignCoursesToStudent(
           continue;
         }
       }
+      const fullError = await batchFullError(input.batchId, input.studentId);
+      if (fullError) {
+        errors.push(`${course.title}: ${fullError}`);
+        continue;
+      }
     }
 
     if (liveAccess && course.type === "live" && !input.batchId && actor.role === "org_admin") {
@@ -348,7 +354,8 @@ export async function assignCoursesToStudent(
           await db.insert(slots).values({
             organisationId: orgId!,
             courseId: course.id,
-            totalSlots: 50,
+            // Staff enrolled this student without a purchase: count exactly this one seat.
+            totalSlots: 1,
             usedSlots: 1,
           });
           slotConsumed = true;
@@ -500,8 +507,12 @@ export async function updateEnrollment(
 
   const accessType = input.accessType ?? existing.accessType;
   const flags = deriveAccessFlags(accessType, course);
-  const liveAccess = input.liveAccess ?? flags.liveAccess;
-  const recordedAccess = input.recordedAccess ?? flags.recordedAccess;
+  // Only re-derive the access flags when the access type itself is being changed; an edit of
+  // notes, dates or batch must leave manually set flags alone.
+  const accessTypeChanged = input.accessType !== undefined && input.accessType !== existing.accessType;
+  const liveAccess = input.liveAccess ?? (accessTypeChanged ? flags.liveAccess : existing.liveAccess);
+  const recordedAccess =
+    input.recordedAccess ?? (accessTypeChanged ? flags.recordedAccess : existing.recordedAccess);
 
   const status = input.status ?? existing.status;
   const isActive = status === "active" || status === "completed";
@@ -522,6 +533,10 @@ export async function updateEnrollment(
     if (actor.role === "org_admin") {
       const orgOk = batch.organisationId == null || batch.organisationId === actor.organisationId;
       if (!orgOk) return { success: false, error: "Batch is not visible to your organisation" };
+    }
+    if (input.batchId !== existing.batchId) {
+      const fullError = await batchFullError(input.batchId, existing.studentId);
+      if (fullError) return { success: false, error: fullError };
     }
   }
 
@@ -653,7 +668,8 @@ export async function getStudentEnrollmentsRich(
         .where(
           and(
             eq(liveClasses.batchId, e.batchId),
-            sql`${liveClasses.scheduledAt} > NOW()`,
+            inArray(liveClasses.status, ["scheduled", "live"]),
+            sql`(${liveClasses.scheduledAt} + (COALESCE(${liveClasses.duration}, 60) * INTERVAL '1 minute')) > NOW()`,
             isNull(liveClasses.deletedAt)
           )
         )
@@ -811,6 +827,7 @@ export async function listEnrollmentsForAdmin(filters: {
   status?: EnrollmentStatus;
   accessType?: EnrollmentAccessType;
   limit?: number;
+  offset?: number;
 }) {
   const conditions = [isNull(users.deletedAt)];
   if (filters.studentId) conditions.push(eq(studentCourses.studentId, filters.studentId));
@@ -857,6 +874,8 @@ export async function listEnrollmentsForAdmin(filters: {
     .leftJoin(recordCourses, eq(studentCourses.recordCourseId, recordCourses.id))
     .leftJoin(batches, eq(studentCourses.batchId, batches.id))
     .where(and(...conditions))
-    .orderBy(desc(studentCourses.enrolledAt))
-    .limit(filters.limit ?? 100);
+    // id tie-break keeps offset paging stable when enrolledAt values collide
+    .orderBy(desc(studentCourses.enrolledAt), desc(studentCourses.id))
+    .limit(filters.limit ?? 100)
+    .offset(filters.offset ?? 0);
 }

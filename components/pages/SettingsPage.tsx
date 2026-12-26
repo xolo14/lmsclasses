@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
+import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { profileSchema, changePasswordSchema } from "@/lib/validations";
 import type { z } from "zod";
@@ -30,6 +32,8 @@ async function parseApiError(res: Response): Promise<never> {
 
 export function SettingsPage() {
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const { update: updateSession } = useSession();
 
   const { data: profile } = useQuery({
     queryKey: ["profile"],
@@ -111,9 +115,16 @@ export function SettingsPage() {
       if (!res.ok) await parseApiError(res);
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       queryClient.invalidateQueries({ queryKey: ["profile"] });
       profileForm.reset(profileForm.getValues());
+      // Refresh the session token so the header shows the new name, then re-render the layout.
+      try {
+        await updateSession();
+        router.refresh();
+      } catch {
+        // The token still picks up the new name on its next periodic re-check.
+      }
     },
   });
 

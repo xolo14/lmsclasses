@@ -258,7 +258,8 @@ export async function POST(request: Request) {
     let orderId = payment.razorpayOrderId;
     if (!orderId) {
       const order = await razorpay.orders.create({
-        amount: Math.round(finalAmount * 100),
+        // Must equal the stored amount (2 dp) or verification later reports a mismatch.
+        amount: Math.round(Number(amountKey) * 100),
         currency: "INR",
         receipt: payment.id,
       });

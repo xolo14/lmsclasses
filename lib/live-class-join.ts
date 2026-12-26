@@ -5,9 +5,9 @@ import { batches, liveClasses, studentCourses, type LiveClass } from "@/lib/db/s
 import { hasLiveAccess } from "@/lib/content-access";
 import { resolveOrganisationId } from "@/lib/api-auth";
 
-/** Students may join from 10 min before start until 30 min after the scheduled end. */
-export const JOIN_OPENS_BEFORE_MS = 10 * 60_000;
-export const JOIN_CLOSES_AFTER_MS = 30 * 60_000;
+import { JOIN_OPENS_BEFORE_MS, JOIN_CLOSES_AFTER_MS } from "@/lib/live-class-window";
+
+export { JOIN_OPENS_BEFORE_MS, JOIN_CLOSES_AFTER_MS };
 
 export type JoinDecision =
   | { ok: true; cls: LiveClass; enrollmentId: string | null; isStudent: boolean }
@@ -62,7 +62,7 @@ export async function authorizeClassAccess(
     return { ok: false, status: 403, code: "forbidden", message: "Not available for your account." };
   }
 
-  const [enrollment] = await db
+  const enrollments = await db
     .select()
     .from(studentCourses)
     .where(
@@ -71,8 +71,12 @@ export async function authorizeClassAccess(
         eq(studentCourses.liveCourseId, cls.courseId),
         eq(studentCourses.isActive, true)
       )
-    )
-    .limit(1);
+    );
+  // A student can hold more than one enrollment in a course; use the one for this class's batch.
+  const enrollment =
+    enrollments.find((e) => hasLiveAccess(e) && (!cls.batchId || e.batchId === cls.batchId)) ??
+    enrollments.find((e) => !cls.batchId || e.batchId === cls.batchId) ??
+    enrollments[0];
   if (!enrollment) return { ok: false, status: 403, code: "not_enrolled", message: "You are not enrolled in this course." };
   if (!hasLiveAccess(enrollment)) {
     return { ok: false, status: 403, code: "no_access", message: "Your live class access is not active." };
@@ -81,12 +85,16 @@ export async function authorizeClassAccess(
     return { ok: false, status: 403, code: "forbidden", message: "This class belongs to a different batch." };
   }
 
-  if (opts.enforceTimeWindow) {
+  if (opts.enforceTimeWindow && cls.status === "completed") {
+    return { ok: false, status: 410, code: "ended", message: "This class has ended." };
+  }
+  // A class the mentor has marked live stays joinable even outside the scheduled slot.
+  if (opts.enforceTimeWindow && cls.status !== "live") {
     const now = Date.now();
     if (now < cls.scheduledAt.getTime() - JOIN_OPENS_BEFORE_MS) {
       return { ok: false, status: 425, code: "too_early", message: "The class has not opened yet.", cls };
     }
-    if (now > classEndMs(cls) + JOIN_CLOSES_AFTER_MS || cls.status === "completed") {
+    if (now > classEndMs(cls) + JOIN_CLOSES_AFTER_MS) {
       return { ok: false, status: 410, code: "ended", message: "This class has ended." };
     }
   }

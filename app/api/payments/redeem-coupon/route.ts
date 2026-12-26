@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { coupons, liveCourses, recordCourses } from "@/lib/db/schema";
-import { requireAuth } from "@/lib/api-auth";
+import { requireAuth, resolveOrganisationId } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 
@@ -75,7 +75,7 @@ export async function POST(request: Request) {
     }
 
     // Check organization assignment
-    if (coupon.organisationId && coupon.organisationId !== session!.user.organisationId) {
+    if (coupon.organisationId && coupon.organisationId !== (await resolveOrganisationId(session!))) {
       return NextResponse.json({ error: "This coupon is not assigned to your organisation" }, { status: 400 });
     }
 

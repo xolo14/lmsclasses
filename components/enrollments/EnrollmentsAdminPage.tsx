@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { fetchAllStudents } from "@/lib/students-client";
+import { fetchAllEnrollments } from "@/lib/enrollments-client";
 import { formatDateTime } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 
@@ -233,16 +234,12 @@ export function EnrollmentsAdminPage({
     error: enrollmentsErr,
   } = useQuery<EnrollmentApiRow[]>({
     queryKey: ["enrollments-list", organisationFilter, courseFilter, typeFilter],
-    queryFn: async () => {
-      const params = new URLSearchParams({ limit: "500" });
-      if (organisationFilter !== "all") params.set("orgId", organisationFilter);
-      if (courseFilter !== "all") params.set("courseId", courseFilter);
-      if (typeFilter) params.set("courseType", typeFilter);
-      const res = await fetch(`/api/enrollments?${params}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "Failed to load enrollments");
-      return (json.data ?? []) as EnrollmentApiRow[];
-    },
+    queryFn: () =>
+      fetchAllEnrollments<EnrollmentApiRow>({
+        orgId: organisationFilter !== "all" ? organisationFilter : undefined,
+        courseId: courseFilter !== "all" ? courseFilter : undefined,
+        courseType: typeFilter || undefined,
+      }),
   });
 
   const { data: students = [], isLoading: studentsLoading } = useQuery<Student[]>({
@@ -273,6 +270,7 @@ export function EnrollmentsAdminPage({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["students"] });
       queryClient.invalidateQueries({ queryKey: ["enrollments-list"] });
+      queryClient.invalidateQueries({ queryKey: ["trash"] });
     },
   });
 

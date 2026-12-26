@@ -42,7 +42,13 @@ export default function LiveCoursesPage() {
 
   const deleteCourse = useMutation({
     mutationFn: (id: string) => fetch(`/api/live-courses/${id}`, { method: "DELETE" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["live-courses"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["live-courses"] });
+      queryClient.invalidateQueries({ queryKey: ["courses"] });
+      queryClient.invalidateQueries({ queryKey: ["demos-courses"] });
+      queryClient.invalidateQueries({ queryKey: ["ongoing-courses"] });
+      queryClient.invalidateQueries({ queryKey: ["trash"] });
+    },
   });
 
   if (isLoading) return <div className="text-muted-foreground">Loading...</div>;

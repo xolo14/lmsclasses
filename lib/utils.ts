@@ -34,6 +34,18 @@ function asDate(date: Date | string | null | undefined): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/**
+ * Last instant of the IST calendar day that `date` falls on. Date-only fields (e.g. a batch's
+ * end date) are stored as the start of the day, but "ended" means the whole day has passed.
+ */
+export function endOfIstDay(date: Date | string): Date {
+  const IST_OFFSET_MS = 5.5 * 3_600_000;
+  const ist = new Date(new Date(date).getTime() + IST_OFFSET_MS);
+  const startOfDayUtcMs =
+    Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - IST_OFFSET_MS;
+  return new Date(startOfDayUtcMs + 86_400_000 - 1000);
+}
+
 export function formatDate(date: Date | string | null | undefined): string {
   const d = asDate(date);
   if (!d) return "—";

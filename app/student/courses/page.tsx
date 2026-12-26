@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useMyEnrollments } from "@/lib/hooks/useEnrollments";
 import { formatDateTime } from "@/lib/utils";
+import { UpcomingClassesPanel } from "@/components/live-classes/UpcomingClassesPanel";
 
 type EnrollmentRow = {
   enrollmentId: string;
@@ -40,6 +41,14 @@ export default function StudentCoursesPage() {
           {active.length} active · {completed.length} completed
         </p>
       </div>
+
+      {enrollments.some((e) => (e as unknown as EnrollmentRow).liveAccess) && (
+        <UpcomingClassesPanel
+          role="student"
+          calendarHref="/student/calendar"
+          courseHref={(courseId) => `/student/courses/${courseId}`}
+        />
+      )}
 
       {isLoading ? (
         <p className="text-swiss-muted">Loading…</p>

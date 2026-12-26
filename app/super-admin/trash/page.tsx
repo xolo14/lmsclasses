@@ -53,10 +53,13 @@ export default function TrashPage() {
         const body = await res.json().catch(() => null);
         throw new Error(body?.error ?? `Restore failed (${res.status})`);
       }
+      const result = await res.json().catch(() => null);
+      if (result?.warning) window.alert(result.warning);
     },
     onSuccess: () => {
       setActionError(null);
-      queryClient.invalidateQueries({ queryKey: ["trash"] });
+      // The restored item belongs to another list (students, courses, batches…), so refresh them all.
+      queryClient.invalidateQueries();
     },
     onError: (err) => setActionError(err instanceof Error ? err.message : "Restore failed"),
   });

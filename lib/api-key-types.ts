@@ -52,6 +52,13 @@ export function pagePermission(id: ApiPageId | string): string {
   return `page:${id}`;
 }
 
+/** Marks a Pages API key that may only read (GET) its pages. Keys without it can also write. */
+export const PAGES_READ_ONLY_PERMISSION = "pages:read_only";
+
+export function isReadOnlyPagesKey(apiKey: { permissions?: string[] | null }): boolean {
+  return ((apiKey.permissions ?? []) as string[]).includes(PAGES_READ_ONLY_PERMISSION);
+}
+
 export function isPagesApiKey(apiKey: { permissions?: string[] | null }): boolean {
   return ((apiKey.permissions ?? []) as string[]).some((p) => p.startsWith("page:"));
 }

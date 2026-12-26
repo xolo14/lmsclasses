@@ -27,7 +27,17 @@ export default async function StudentCourseDetailPage({
     redirect("/student/courses?error=not-enrolled");
   }
 
-  const { courseTitle, courseType, ...courseContent } = content;
+  const { courseTitle, courseType, ...rest } = content;
+  // Students only need to know whether a link exists; joining always goes through the join route,
+  // which checks access and records attendance.
+  const courseContent = {
+    ...rest,
+    liveClasses: rest.liveClasses.map((cls) => ({
+      ...cls,
+      meetingLink: cls.meetingLink ? "available" : null,
+      calendarHtmlLink: null,
+    })),
+  };
 
   return (
     <StudentCourseDetail

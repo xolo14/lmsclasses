@@ -4,13 +4,14 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { classRecordings, liveClasses } from "@/lib/db/schema";
 import { requireAuth } from "@/lib/api-auth";
+import { mentorMayAttachVideo } from "@/lib/mentor-video-guard";
+import { resolveLiveClassVideoObjectKey } from "@/lib/video-upload-server";
 import { logAction, getClientIp } from "@/lib/audit";
 import { readApiJson } from "@/lib/api-url-transport";
 import { videoReferenceSchema } from "@/lib/validations/video-reference";
 import {
   liveRecordingColumn,
   liveRecordingDisplayTitle,
-  liveRecordingSlotTitle,
   liveRecordingSlotsFromRow,
   type LiveRecordingSlot,
 } from "@/lib/live-recording-slots";
@@ -61,18 +62,19 @@ export async function POST(request: Request) {
   if (session!.user.role === "mentor" && existing.mentorId !== session!.user.id) {
     return NextResponse.json({ error: "You can only save recordings for your own classes." }, { status: 403 });
   }
+  if (session!.user.role === "mentor") {
+    const folder = await resolveLiveClassVideoObjectKey(liveClassId, "x.mp4")
+      .then((r) => r.folderName)
+      .catch(() => null);
+    if (!(await mentorMayAttachVideo(session!, recordingUrl, folder))) {
+      return NextResponse.json(
+        { error: "This video does not belong to your class. Upload the recording from this page instead." },
+        { status: 403 }
+      );
+    }
+  }
 
   try {
-    const [updated] = await db
-      .update(liveClasses)
-      .set(
-        recordingSlot === "A"
-          ? { recordingUrl, status: "completed" }
-          : { [column]: recordingUrl, status: "completed" }
-      )
-      .where(eq(liveClasses.id, liveClassId))
-      .returning({ id: liveClasses.id, recordingUrl: liveClasses.recordingUrl, status: liveClasses.status });
-
     const slotRows = await withLiveRecordingSlotColumns(
       () =>
         db
@@ -93,6 +95,18 @@ export async function POST(request: Request) {
         return rows.map((row) => ({ ...row, recordingUrlB: null, recordingUrlC: null }));
       }
     );
+    const prevRow = slotRows[0];
+
+    const [updated] = await db
+      .update(liveClasses)
+      .set(
+        recordingSlot === "A"
+          ? { recordingUrl, status: "completed" }
+          : { [column]: recordingUrl, status: "completed" }
+      )
+      .where(eq(liveClasses.id, liveClassId))
+      .returning({ id: liveClasses.id, recordingUrl: liveClasses.recordingUrl, status: liveClasses.status });
+
     const nextRow = {
       recordingUrl: recordingSlot === "A" ? recordingUrl : slotRows[0]?.recordingUrl ?? null,
       recordingUrlB: recordingSlot === "B" ? recordingUrl : slotRows[0]?.recordingUrlB ?? null,
@@ -103,60 +117,48 @@ export async function POST(request: Request) {
 
     if (existing.batchId) {
       try {
+        // The "Recording Classes" copy of a live recording is found by the video it points at,
+        // never by title: two classes in a batch may share a title.
         const copyWhere = and(
           eq(classRecordings.courseId, existing.courseId),
           eq(classRecordings.batchId, existing.batchId),
           eq(classRecordings.weekName, "Live recording"),
           isNull(classRecordings.deletedAt)
         );
-        if (slotCount > 1) {
-          const [plainA] = await db
+        const findCopyByUrl = async (url: string | null | undefined) => {
+          if (!url) return undefined;
+          const [row] = await db
             .select({ id: classRecordings.id })
             .from(classRecordings)
-            .where(and(copyWhere, eq(classRecordings.topicName, existing.title)))
+            .where(and(copyWhere, eq(classRecordings.videoUrl, url)))
             .limit(1);
-          if (plainA) {
+          return row;
+        };
+
+        // Keep the other parts' titles in step ("Title" → "Title – Part A") when a class gains parts.
+        for (const other of liveRecordingSlotsFromRow(nextRow)) {
+          if (other.slot === recordingSlot) continue;
+          const otherCopy = await findCopyByUrl(other.url);
+          if (otherCopy) {
             await db
               .update(classRecordings)
-              .set({ topicName: liveRecordingSlotTitle(existing.title, "A") })
-              .where(eq(classRecordings.id, plainA.id));
+              .set({ topicName: liveRecordingDisplayTitle(existing.title, other.slot, slotCount) })
+              .where(eq(classRecordings.id, otherCopy.id));
           }
         }
-        const [copy] = await db
-          .select({ id: classRecordings.id })
-          .from(classRecordings)
-          .where(
-            and(
-              copyWhere,
-              eq(
-                classRecordings.topicName,
-                slotCount > 1 ? liveRecordingSlotTitle(existing.title, recordingSlot) : existing.title
-              )
-            )
-          )
-          .limit(1);
-        const [legacy] =
-          !copy && recordingSlot === "A"
-            ? await db
-                .select({ id: classRecordings.id })
-                .from(classRecordings)
-                .where(
-                  and(
-                    copyWhere,
-                    eq(
-                      classRecordings.topicName,
-                      slotCount > 1 ? existing.title : liveRecordingSlotTitle(existing.title, "A")
-                    )
-                  )
-                )
-                .limit(1)
-            : [undefined];
-        const targetId = copy?.id ?? legacy?.id;
-        if (targetId) {
+
+        const previousUrl =
+          recordingSlot === "A"
+            ? prevRow?.recordingUrl
+            : recordingSlot === "B"
+              ? prevRow?.recordingUrlB
+              : prevRow?.recordingUrlC;
+        const target = (await findCopyByUrl(previousUrl)) ?? (await findCopyByUrl(recordingUrl));
+        if (target) {
           await db
             .update(classRecordings)
             .set({ videoUrl: recordingUrl, topicName, uploadedBy: session!.user.id })
-            .where(eq(classRecordings.id, targetId));
+            .where(eq(classRecordings.id, target.id));
         } else {
           await db.insert(classRecordings).values({
             courseId: existing.courseId,

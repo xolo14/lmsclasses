@@ -13,6 +13,7 @@ import {
   liveRecordingSlotsFromRow,
 } from "@/lib/live-recording-slots";
 import { withLiveRecordingSlotColumns } from "@/lib/live-recording-query";
+import { JOIN_CLOSES_AFTER_MINUTES } from "@/lib/live-class-window";
 
 export type AccessEnrollment = {
   isActive?: boolean | null;
@@ -143,8 +144,12 @@ export async function getCourseRecordings(recordCourseId: string) {
  * Live classes for a student's batch.
  * EXPECTED: getLiveClassesForStudent(null) → [] (no error, no data leakage).
  */
-export async function getLiveClassesForStudent(batchId: string | null) {
+export async function getLiveClassesForStudent(batchId: string | null, courseId?: string) {
   if (!batchId) return [];
+  // The student's batch classes, plus classes scheduled for the whole course (no batch).
+  const scope = courseId
+    ? or(eq(liveClasses.batchId, batchId), and(eq(liveClasses.courseId, courseId), isNull(liveClasses.batchId)))!
+    : eq(liveClasses.batchId, batchId);
 
   const core = {
     id: liveClasses.id,
@@ -167,13 +172,13 @@ export async function getLiveClassesForStudent(batchId: string | null) {
           recordingUrlC: liveClasses.recordingUrlC,
         })
         .from(liveClasses)
-        .where(and(eq(liveClasses.batchId, batchId), isNull(liveClasses.deletedAt)))
+        .where(and(scope, isNull(liveClasses.deletedAt)))
         .orderBy(asc(liveClasses.scheduledAt)),
     async () => {
       const rows = await db
         .select(core)
         .from(liveClasses)
-        .where(and(eq(liveClasses.batchId, batchId), isNull(liveClasses.deletedAt)))
+        .where(and(scope, isNull(liveClasses.deletedAt)))
         .orderBy(asc(liveClasses.scheduledAt));
       return rows.map((row) => ({ ...row, recordingUrlB: null, recordingUrlC: null }));
     }
@@ -301,14 +306,14 @@ export async function getStudentCourseContent(studentId: string, courseId: strin
             eq(liveClasses.courseId, courseId),
             isNull(liveClasses.deletedAt),
             inArray(liveClasses.status, ["scheduled", "live"]),
-            sql`(${liveClasses.scheduledAt} + (COALESCE(${liveClasses.duration}, 60) * INTERVAL '1 minute')) < NOW()`
+            sql`(${liveClasses.scheduledAt} + ((COALESCE(${liveClasses.duration}, 60) + ${sql.raw(String(JOIN_CLOSES_AFTER_MINUTES))}) * INTERVAL '1 minute')) < NOW()`
           )
         );
     } catch (err) {
       console.error("[getStudentCourseContent] auto-complete failed:", err);
     }
     const [liveClassList, liveRecordings, batchClassRecordings] = await Promise.all([
-      getLiveClassesForStudent(batchId),
+      getLiveClassesForStudent(batchId, courseId),
       getLiveClassRecordingsForStudent(batchId),
       getBatchClassRecordings(courseId, batchId),
     ]);
@@ -340,6 +345,11 @@ export async function getStudentCourseContent(studentId: string, courseId: strin
     .select({
       enrollmentSource: studentCourses.enrollmentSource,
       courseTitle: recordCourses.title,
+      isActive: studentCourses.isActive,
+      status: studentCourses.status,
+      recordedAccess: studentCourses.recordedAccess,
+      recordedAccessFrom: studentCourses.recordedAccessFrom,
+      recordedAccessUntil: studentCourses.recordedAccessUntil,
     })
     .from(studentCourses)
     .innerJoin(recordCourses, eq(recordCourses.id, studentCourses.recordCourseId))
@@ -353,7 +363,8 @@ export async function getStudentCourseContent(studentId: string, courseId: strin
     .limit(1);
 
   if (recordEnrollment) {
-    const recordings = await getCourseRecordings(courseId);
+    // Expired or revoked access: keep the course page reachable but list no videos.
+    const recordings = hasRecordedAccess(recordEnrollment) ? await getCourseRecordings(courseId) : [];
     return {
       courseTitle: recordEnrollment.courseTitle,
       courseType: "record",

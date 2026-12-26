@@ -4,6 +4,7 @@ import { batches, liveCourses, organisations } from "@/lib/db/schema";
 import { requireAuth } from "@/lib/api-auth";
 import { logAction, getClientIp } from "@/lib/audit";
 import { and, eq, ilike, isNull } from "drizzle-orm";
+import { parseImportDate } from "@/lib/import-dates";
 
 export const runtime = "nodejs";
 
@@ -39,8 +40,8 @@ export async function POST(request: Request) {
       const name = String(row.name || row.batchName || row["Batch Name"] || "").trim();
       const courseInput = String(row.courseId || row.courseTitle || row.course || row["Course Title"] || row["Course"] || "").trim();
       const orgInput = String(row.organisationId || row.orgName || row.organisation || row["Organisation Name"] || row["Organisation"] || "").trim();
-      const startDateInput = row.startDate || row["Start Date"];
-      const endDateInput = row.endDate || row["End Date"];
+      const startDateInput = row.startDate ?? row["Start Date"];
+      const endDateInput = row.endDate ?? row["End Date"];
       const maxSlotsInput = row.maxSlots || row["Max Slots"];
 
       if (!name) {
@@ -83,17 +84,23 @@ export async function POST(request: Request) {
         matchedOrgId = matchedOrg.id;
       }
 
-      let startDate: Date | null = null;
-      if (startDateInput) {
-        const d = new Date(startDateInput);
-        if (!isNaN(d.getTime())) startDate = d;
+      const parsedStart = parseImportDate(startDateInput);
+      if (!parsedStart.ok) {
+        return NextResponse.json(
+          { error: `Row ${i + 1}: Start Date '${String(startDateInput)}' is not a valid date. Use DD/MM/YYYY or YYYY-MM-DD.` },
+          { status: 400 }
+        );
       }
+      const startDate = parsedStart.date;
 
-      let endDate: Date | null = null;
-      if (endDateInput) {
-        const d = new Date(endDateInput);
-        if (!isNaN(d.getTime())) endDate = d;
+      const parsedEnd = parseImportDate(endDateInput);
+      if (!parsedEnd.ok) {
+        return NextResponse.json(
+          { error: `Row ${i + 1}: End Date '${String(endDateInput)}' is not a valid date. Use DD/MM/YYYY or YYYY-MM-DD.` },
+          { status: 400 }
+        );
       }
+      const endDate = parsedEnd.date;
 
       let maxSlots = 30;
       if (maxSlotsInput !== undefined && maxSlotsInput !== null && maxSlotsInput !== "") {

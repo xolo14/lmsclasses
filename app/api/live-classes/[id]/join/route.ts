@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { publicUrl } from "@/lib/app-url";
 import { db } from "@/lib/db";
-import { liveClassAttendance } from "@/lib/db/schema";
+import { eq, sql } from "drizzle-orm";
+import { liveClassAttendance, studentCourses } from "@/lib/db/schema";
 import { getClientIp, logAction } from "@/lib/audit";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { authorizeClassAccess, joinHtmlPage } from "@/lib/live-class-join";
@@ -45,7 +46,25 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         backHref,
       });
     }
-    return NextResponse.json({ error: decision.message, code: decision.code }, { status: decision.status });
+    const titles: Record<string, string> = {
+      not_found: "Class not found",
+      cancelled: "Class cancelled",
+      ended: "Class has ended",
+      not_enrolled: "Not enrolled",
+      no_access: "Access not active",
+      forbidden: "Not available",
+    };
+    const hint =
+      decision.code === "ended"
+        ? " If a recording is published it will appear under Live Recordings in your course."
+        : decision.code === "no_access" || decision.code === "not_enrolled"
+          ? " Please contact your institute if you think this is a mistake."
+          : "";
+    return joinHtmlPage({
+      title: titles[decision.code] ?? "Cannot join",
+      message: `${decision.message}${hint}`,
+      backHref,
+    });
   }
 
   const { cls } = decision;
@@ -63,7 +82,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   if (decision.isStudent && decision.enrollmentId) {
     try {
-      await db
+      const inserted = await db
         .insert(liveClassAttendance)
         .values({
           enrollmentId: decision.enrollmentId,
@@ -72,7 +91,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
           liveClassId: cls.id,
           joinedAt: new Date(),
         })
-        .onConflictDoNothing({ target: [liveClassAttendance.enrollmentId, liveClassAttendance.liveClassId] });
+        .onConflictDoNothing({ target: [liveClassAttendance.enrollmentId, liveClassAttendance.liveClassId] })
+        .returning({ id: liveClassAttendance.id });
+      // First join of this class: keep the enrollment's attended counter in step.
+      if (inserted.length > 0) {
+        await db
+          .update(studentCourses)
+          .set({ liveClassesAttended: sql`${studentCourses.liveClassesAttended} + 1` })
+          .where(eq(studentCourses.id, decision.enrollmentId));
+      }
     } catch (err) {
       console.error("[join] attendance upsert failed", err instanceof Error ? err.message : err);
     }

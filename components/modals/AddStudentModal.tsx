@@ -163,6 +163,10 @@ export function AddStudentModal({
     onSuccess: (data: { emailSent?: boolean; emailWarning?: string }) => {
       queryClient.invalidateQueries({ queryKey: ["students"] });
       queryClient.invalidateQueries({ queryKey: ["slots"] });
+      queryClient.invalidateQueries({ queryKey: ["purchased-live-courses"] });
+      queryClient.invalidateQueries({ queryKey: ["purchased-record-courses"] });
+      queryClient.invalidateQueries({ queryKey: ["org-admin-analytics"] });
+      queryClient.invalidateQueries({ queryKey: ["enrollments-list"] });
       if (data.emailSent === false) {
         setEmailNotice(
           data.emailWarning ??

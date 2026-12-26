@@ -1,7 +1,7 @@
-import { and, eq, isNull, ilike } from "drizzle-orm";
+import { and, eq, inArray, isNull, ilike, sql } from "drizzle-orm";
 import { sortByCourseTitle } from "@/lib/utils";
 import { db } from "@/lib/db";
-import { batches, liveCourses, recordCourses } from "@/lib/db/schema";
+import { batches, liveCourses, recordCourses, studentCourses } from "@/lib/db/schema";
 import { resolveCourseThumbnailUrl } from "@/lib/course-thumbnail";
 import type { ApiKey } from "@/lib/db/schema";
 import { courseAllowed } from "@/lib/api-key-service";
@@ -176,6 +176,7 @@ export async function getCoursesForApiKey(apiKey: ApiKey): Promise<PublicCourseI
 export async function getBatchScheduleForApiKey(apiKey: ApiKey) {
   const liveRows = await db
     .select({
+      batchId: batches.id,
       courseTitle: liveCourses.title,
       batchName: batches.name,
       startDate: batches.startDate,
@@ -185,12 +186,28 @@ export async function getBatchScheduleForApiKey(apiKey: ApiKey) {
     .innerJoin(liveCourses, eq(batches.courseId, liveCourses.id))
     .where(and(isNull(batches.deletedAt), eq(liveCourses.isActive, true), isNull(liveCourses.deletedAt)));
 
+  // Seats left = batch capacity minus students already placed in the batch.
+  const enrolledRows = liveRows.length
+    ? await db
+        .select({ batchId: studentCourses.batchId, c: sql<number>`count(*)::int` })
+        .from(studentCourses)
+        .where(
+          and(
+            inArray(studentCourses.batchId, liveRows.map((b) => b.batchId)),
+            eq(studentCourses.isActive, true)
+          )
+        )
+        .groupBy(studentCourses.batchId)
+    : [];
+  const enrolledByBatch = new Map(enrolledRows.map((r) => [r.batchId, r.c]));
+
   return liveRows
     .filter((b) => courseAllowed(apiKey, b.courseTitle))
     .map((b) => ({
       course: b.courseTitle,
       batchName: b.batchName,
       startDate: b.startDate ? b.startDate.toISOString().slice(0, 10) : null,
-      seatsAvailable: b.maxSlots ?? null,
+      seatsAvailable:
+        b.maxSlots == null ? null : Math.max(0, b.maxSlots - (enrolledByBatch.get(b.batchId) ?? 0)),
     }));
 }

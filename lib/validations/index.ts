@@ -10,6 +10,13 @@ function emptyToUndefined(val: unknown) {
   return val;
 }
 
+/** Edit forms: "" or null means "clear this field"; a missing key means "leave it alone". */
+function emptyToNull(val: unknown) {
+  if (val === "" || val === null) return null;
+  return val;
+}
+const clearableText = () => z.preprocess(emptyToNull, z.string().nullable().optional());
+
 function emailField(message = "Invalid email") {
   return z
     .string()
@@ -387,16 +394,16 @@ export const verifyPaymentSchema = z.object({
 
 export const patchStudentSchema = z.object({
   name: z.string().min(1).optional(),
-  phone: z.preprocess(emptyToUndefined, z.string().optional()),
+  phone: clearableText(),
   email: emailField().optional(),
-  collegeName: z.preprocess(emptyToUndefined, z.string().optional()),
+  collegeName: clearableText(),
   isActive: z.boolean().optional(),
   restore: z.boolean().optional(),
 });
 
 export const patchStaffUserSchema = z.object({
   name: z.string().min(1).optional(),
-  phone: z.preprocess(emptyToUndefined, z.string().optional()),
+  phone: clearableText(),
   email: emailField().optional(),
   password: z.preprocess(emptyToUndefined, z.string().min(6).optional()),
   isActive: z.boolean().optional(),

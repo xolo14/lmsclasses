@@ -8,6 +8,7 @@ import { DataTable } from "@/components/tables/DataTable";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/utils";
+import { fetchAllEnrollments } from "@/lib/enrollments-client";
 
 type EnrollmentRow = {
   id: string;
@@ -28,12 +29,7 @@ export default function OrgAdminEnrollmentsPage() {
 
   const { data, isLoading } = useQuery<{ data: EnrollmentRow[] }>({
     queryKey: ["org-enrollments"],
-    queryFn: async () => {
-      const res = await fetch("/api/enrollments?limit=500");
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed to load enrollments");
-      return json;
-    },
+    queryFn: async () => ({ data: await fetchAllEnrollments<EnrollmentRow>() }),
   });
 
   const updateStatus = useMutation({

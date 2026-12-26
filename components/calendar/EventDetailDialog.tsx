@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { MeetStatusBadge } from "@/components/live-classes/MeetStatusBadge";
 import { useRetryMeet } from "@/lib/hooks/useGoogle";
 import { formatDateTime } from "@/lib/utils";
+import { JOIN_OPENS_BEFORE_MS, JOIN_CLOSES_AFTER_MS } from "@/lib/live-class-window";
 
 export type CalendarEventProps = {
   courseId: string;
@@ -31,8 +32,6 @@ export type CalendarEventProps = {
 
 export type CalendarEventSummary = { id: string; title: string; props: CalendarEventProps };
 
-const JOIN_OPENS_BEFORE_MS = 10 * 60_000;
-const JOIN_CLOSES_AFTER_MS = 30 * 60_000;
 
 function statusBadge(status: string | null) {
   if (status === "live") return <Badge variant="success">Live now</Badge>;

@@ -36,7 +36,10 @@ export default function BatchesPage() {
 
   const deleteBatch = useMutation({
     mutationFn: (id: string) => fetch(`/api/batches/${id}`, { method: "DELETE" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["batches"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["batches"] });
+      queryClient.invalidateQueries({ queryKey: ["trash"] });
+    },
   });
 
   const columns: ColumnDef<Batch>[] = [

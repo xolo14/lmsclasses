@@ -39,7 +39,10 @@ export default function SuperAdminCouponsPage() {
 
   const deleteCoupon = useMutation({
     mutationFn: (id: string) => fetch(`/api/super-admin/coupons/${id}`, { method: "DELETE" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["coupons"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["coupons"] });
+      queryClient.invalidateQueries({ queryKey: ["trash"] });
+    },
   });
 
   const columns: ColumnDef<Coupon>[] = [

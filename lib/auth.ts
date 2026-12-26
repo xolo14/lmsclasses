@@ -47,13 +47,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (!row) return "/login?error=GoogleNotRegistered";
       return true;
     },
-    async jwt({ token, user, account }) {
+    async jwt({ token, user, account, trigger }) {
       if (account?.provider === "google") {
         const email = user?.email?.trim().toLowerCase();
         if (!email) return null as unknown as typeof token;
         const row = await findActiveLmsUserByEmail(email);
         if (!row) return null as unknown as typeof token;
         token.sub = row.id;
+        // Show the LMS name, not the Google profile name.
+        token.name = row.name;
         token.role = row.role;
         token.organisationId = row.organisationId;
         token.courseId = row.courseId;
@@ -73,19 +75,22 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         return token;
       }
 
+      // useSession().update() (sent after a profile save) re-reads the user row right away;
+      // otherwise the row is re-read at most every 5 minutes.
       const checkedAt = token.checkedAt ?? 0;
-      if (Date.now() - checkedAt < 5 * 60 * 1000) return token;
+      if (trigger !== "update" && Date.now() - checkedAt < 5 * 60 * 1000) return token;
       token.checkedAt = Date.now();
 
       if (!token.sub) return token;
 
       if (token.role === "hr") {
         const [hr] = await db
-          .select({ isActive: hrUsers.isActive })
+          .select({ isActive: hrUsers.isActive, name: hrUsers.name })
           .from(hrUsers)
           .where(eq(hrUsers.id, token.sub))
           .limit(1);
         if (!hr || hr.isActive === false) return null as unknown as typeof token;
+        token.name = hr.name;
         return token;
       }
 
@@ -93,6 +98,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         .select({
           isActive: users.isActive,
           deletedAt: users.deletedAt,
+          name: users.name,
           role: users.role,
           organisationId: users.organisationId,
           courseId: users.courseId,
@@ -103,6 +109,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (!row || row.deletedAt || row.isActive === false) {
         return null as unknown as typeof token;
       }
+      token.name = row.name;
       token.role = row.role;
       token.organisationId = row.organisationId;
       token.courseId = row.courseId;

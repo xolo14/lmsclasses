@@ -9,6 +9,7 @@ import {
   updateEnrollmentAction,
   updateModuleProgressAction,
 } from "@/lib/actions/enrollment";
+import { fetchAllEnrollments } from "@/lib/enrollments-client";
 import type { AssignCoursesInput, UpdateEnrollmentInput, BulkAssignInput } from "@/lib/validations/enrollment";
 
 export function useStudentEnrollments(studentId: string) {
@@ -32,14 +33,7 @@ export function useEnrollmentsList(filters: {
 }) {
   return useQuery({
     queryKey: ["enrollments-list", filters],
-    queryFn: async () => {
-      const params = new URLSearchParams();
-      Object.entries(filters).forEach(([k, v]) => v && params.set(k, v));
-      const res = await fetch(`/api/enrollments?${params}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "Failed to load enrollments");
-      return json.data as Record<string, unknown>[];
-    },
+    queryFn: () => fetchAllEnrollments<Record<string, unknown> & { id: string }>(filters),
   });
 }
 

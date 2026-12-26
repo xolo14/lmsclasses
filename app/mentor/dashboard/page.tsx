@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { BookOpen, Film, Video, Users, Layers, ArrowRight, AlertCircle } from "lucide-react";
+import { UpcomingClassesPanel } from "@/components/live-classes/UpcomingClassesPanel";
 
 type MentorCourse = {
   id: string;
@@ -52,6 +53,8 @@ export default function MentorDashboardPage() {
           Welcome to your mentor workspace. Manage your live classes and batch recordings.
         </p>
       </div>
+
+      <UpcomingClassesPanel role="mentor" calendarHref="/mentor/calendar" />
 
       {!course ? (
         <Card className="border-dashed">

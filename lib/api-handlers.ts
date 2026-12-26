@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { eq, desc, asc, sql, and, or, gte, lte, isNull, inArray, isNotNull, gt } from "drizzle-orm";
+import { eq, ne, desc, asc, sql, and, or, gte, lte, lt, isNull, inArray, isNotNull, gt } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import bcrypt from "bcryptjs";
 import { db, ensureSchemaReady } from "@/lib/db";
@@ -39,6 +39,9 @@ import {
   withLiveRecordingSlotColumns,
 } from "@/lib/live-recording-query";
 import { getDefaultMeetMode } from "@/lib/google-platform";
+import { restoreStudentEnrollments } from "@/lib/student-restore";
+import { batchFullError } from "@/lib/batch-capacity";
+import { JOIN_CLOSES_AFTER_MINUTES } from "@/lib/live-class-window";
 import { getPlatformConnection } from "@/lib/services/googleAuth";
 import { canHostLiveClass, compareCourseTitle, parseDatetimeLocalAsIst } from "@/lib/utils";
 import {
@@ -105,7 +108,7 @@ export async function autoCompletePastLiveClasses(filters?: { courseId?: string;
   const conditions = [
     isNull(liveClasses.deletedAt),
     inArray(liveClasses.status, ["scheduled", "live"]),
-    sql`(${liveClasses.scheduledAt} + (COALESCE(${liveClasses.duration}, 60) * INTERVAL '1 minute')) < NOW()`,
+    sql`(${liveClasses.scheduledAt} + ((COALESCE(${liveClasses.duration}, 60) + ${sql.raw(String(JOIN_CLOSES_AFTER_MINUTES))}) * INTERVAL '1 minute')) < NOW()`,
   ];
   if (filters?.courseId) conditions.push(eq(liveClasses.courseId, filters.courseId));
   if (filters?.mentorId) conditions.push(eq(liveClasses.mentorId, filters.mentorId));
@@ -1009,6 +1012,10 @@ export async function POSTStudent(request: Request) {
           { status: 400 }
         );
       }
+      const fullError = await batchFullError(batchId);
+      if (fullError) {
+        return NextResponse.json({ error: fullError }, { status: 409 });
+      }
     }
 
     let slotRecords: typeof slots.$inferSelect[] = [];
@@ -1121,6 +1128,8 @@ export async function POSTStudent(request: Request) {
         isActive: true,
       });
 
+      // Whether a seat was really taken — freeing a seat later relies on this flag.
+      let seatTaken = false;
       if (isLive) {
         if (!isPlatformStaff) {
           const slotToUpdate = slotRecords.find((s) => (s.usedSlots ?? 0) < s.totalSlots);
@@ -1131,16 +1140,19 @@ export async function POSTStudent(request: Request) {
           if (!consumed) {
             throw new Error("SLOT_EXCEEDED");
           }
+          seatTaken = true;
         } else if (slotRecords.length > 0) {
           const slotToUpdate = slotRecords.find((s) => (s.usedSlots ?? 0) < s.totalSlots);
           if (slotToUpdate) {
-            await consumeSlot(slotToUpdate.id);
+            seatTaken = !!(await consumeSlot(slotToUpdate.id));
           }
         } else {
+          seatTaken = true;
           await db.insert(slots).values({
             organisationId,
             courseId,
-            totalSlots: 50,
+            // Staff added this student without a purchase: count exactly this one seat.
+            totalSlots: 1,
             usedSlots: 1,
           });
         }
@@ -1153,6 +1165,13 @@ export async function POSTStudent(request: Request) {
         if (!consumed) {
           throw new Error("SLOT_EXCEEDED");
         }
+        seatTaken = true;
+      }
+      if (!seatTaken) {
+        await db
+          .update(studentCourses)
+          .set({ slotConsumed: false })
+          .where(eq(studentCourses.studentId, created.id));
       }
     } catch (createErr) {
       if (created?.id) {
@@ -1250,14 +1269,10 @@ export async function PATCHStudent(request: Request, id: string) {
       return NextResponse.json({ error: "Student not found" }, { status: 404 });
     }
 
-    await db
-      .update(studentCourses)
-      .set({ isActive: true })
-      .where(
-        session!.user.role === "org_admin"
-          ? and(eq(studentCourses.studentId, id), eq(studentCourses.organisationId, actorOrgId!))
-          : eq(studentCourses.studentId, id)
-      );
+    const restoreResult = await restoreStudentEnrollments(
+      id,
+      session!.user.role === "org_admin" ? actorOrgId : null
+    );
 
     await logAction({
       userId: session!.user.id,
@@ -1268,7 +1283,12 @@ export async function PATCHStudent(request: Request, id: string) {
       ipAddress: getClientIp(request),
     });
 
-    return NextResponse.json(withoutPassword(student));
+    return NextResponse.json({
+      ...withoutPassword(student),
+      ...(restoreResult.noSeat > 0 && {
+        warning: `Student restored, but ${restoreResult.noSeat} enrollment(s) were not re-activated because the organisation has no free seats.`,
+      }),
+    });
   }
 
   const parsedPatch = patchStudentSchema.safeParse(body);
@@ -1387,9 +1407,10 @@ export async function DELETEStudent(request: Request, id: string) {
       }
     }
 
+    // Keep each enrollment's status: restoring the student brings back the ones in good standing.
     await db
       .update(studentCourses)
-      .set({ isActive: false, status: "revoked" })
+      .set({ isActive: false })
       .where(and(eq(studentCourses.studentId, id), eq(studentCourses.organisationId, actorOrgId)));
 
     await db
@@ -1985,8 +2006,8 @@ export async function GETLiveClasses(request: Request) {
   const mentorId = session!.user.role === "mentor" ? session!.user.id : undefined;
   await autoCompletePastLiveClasses(mentorId ? { mentorId } : undefined);
 
-  const endedSql = sql`(${liveClasses.scheduledAt} + (COALESCE(${liveClasses.duration}, 60) * INTERVAL '1 minute')) < NOW()`;
-  const upcomingSql = sql`(${liveClasses.scheduledAt} + (COALESCE(${liveClasses.duration}, 60) * INTERVAL '1 minute')) >= NOW()`;
+  const endedSql = sql`(${liveClasses.scheduledAt} + ((COALESCE(${liveClasses.duration}, 60) + ${sql.raw(String(JOIN_CLOSES_AFTER_MINUTES))}) * INTERVAL '1 minute')) < NOW()`;
+  const upcomingSql = sql`(${liveClasses.scheduledAt} + ((COALESCE(${liveClasses.duration}, 60) + ${sql.raw(String(JOIN_CLOSES_AFTER_MINUTES))}) * INTERVAL '1 minute')) >= NOW()`;
 
   const conditions = [isNull(liveClasses.deletedAt)];
 
@@ -2740,10 +2761,13 @@ export async function GETDashboardStats(scope?: "org" | "global", organisationId
       ? eq(users.organisationId, organisationId)
       : undefined;
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const tomorrow = new Date(today);
-  tomorrow.setDate(tomorrow.getDate() + 1);
+  // "Today" is the IST calendar day, whatever timezone the server runs in.
+  const IST_OFFSET_MS = 5.5 * 3_600_000;
+  const istNow = new Date(Date.now() + IST_OFFSET_MS);
+  const today = new Date(
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - IST_OFFSET_MS
+  );
+  const tomorrow = new Date(today.getTime() + 86_400_000);
 
   const activeCoursesQuery =
     scope === "org" && organisationId
@@ -2779,14 +2803,15 @@ export async function GETDashboardStats(scope?: "org" | "global", organisationId
   ] = await Promise.all([
     db
       .select({ count: sql<number>`count(*)::int` })
-      .from(organisations),
+      .from(organisations)
+      .where(isNull(organisations.deletedAt)),
     db
       .select({ count: sql<number>`count(*)::int` })
       .from(users)
       .where(
         orgFilter
-          ? and(eq(users.role, "student"), orgFilter)
-          : eq(users.role, "student")
+          ? and(eq(users.role, "student"), isNull(users.deletedAt), orgFilter)
+          : and(eq(users.role, "student"), isNull(users.deletedAt))
       ),
     db
       .select({ sum: sql<string>`coalesce(sum(${payments.amount}), 0)` })
@@ -2804,7 +2829,14 @@ export async function GETDashboardStats(scope?: "org" | "global", organisationId
     db
       .select({ count: sql<number>`count(*)::int` })
       .from(liveClasses)
-      .where(and(gte(liveClasses.scheduledAt, today), lte(liveClasses.scheduledAt, tomorrow))),
+      .where(
+        and(
+          gte(liveClasses.scheduledAt, today),
+          lt(liveClasses.scheduledAt, tomorrow),
+          isNull(liveClasses.deletedAt),
+          ne(liveClasses.status, "cancelled")
+        )
+      ),
     scope === "org" && organisationId
       ? db
           .select({
@@ -3011,7 +3043,7 @@ export async function GETStudentLiveClasses(
   } else {
     conditions.push(inArray(liveClasses.status, ["scheduled", "live"]));
     conditions.push(
-      sql`(${liveClasses.scheduledAt} + (COALESCE(${liveClasses.duration}, 60) * INTERVAL '1 minute')) >= NOW()`
+      sql`(${liveClasses.scheduledAt} + ((COALESCE(${liveClasses.duration}, 60) + ${sql.raw(String(JOIN_CLOSES_AFTER_MINUTES))}) * INTERVAL '1 minute')) >= NOW()`
     );
   }
 

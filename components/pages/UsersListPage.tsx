@@ -51,18 +51,28 @@ export function UsersListPage({
   });
 
   const toggleActive = useMutation({
-    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
-      fetch(`${apiPath}/${id}`, {
+    mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => {
+      const res = await fetch(`${apiPath}/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isActive: !isActive }),
-      }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Update failed");
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [queryKey] }),
+    onError: (err) => window.alert(err instanceof Error ? err.message : "Update failed"),
   });
 
   const deleteUser = useMutation({
-    mutationFn: (id: string) => fetch(`${apiPath}/${id}`, { method: "DELETE" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [queryKey] }),
+    mutationFn: async (id: string) => {
+      const res = await fetch(`${apiPath}/${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Delete failed");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [queryKey] });
+      queryClient.invalidateQueries({ queryKey: ["trash"] });
+    },
+    onError: (err) => window.alert(err instanceof Error ? err.message : "Delete failed"),
   });
 
   const columns: ColumnDef<User>[] = [

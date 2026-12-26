@@ -14,6 +14,7 @@ import {
 } from "@/lib/db/schema";
 import { logAction } from "@/lib/audit";
 import { getAppUrl } from "@/lib/app-url";
+import { endOfIstDay } from "@/lib/utils";
 import { sendCertificateEmail } from "@/lib/email";
 import { saveCertificatePdf, readCertificatePdf } from "@/lib/certificate-storage";
 import {
@@ -97,7 +98,8 @@ async function getBatchEndDate(batchId: string | null | undefined): Promise<Date
     .where(eq(batches.id, batchId))
     .limit(1);
   if (!batch || batch.deletedAt) return null;
-  return batch.endDate ? new Date(batch.endDate) : null;
+  // The batch runs through its whole last day (IST), not just until that day begins.
+  return batch.endDate ? endOfIstDay(batch.endDate) : null;
 }
 
 async function markEnrollmentCertificateIssued(enrollmentId: string, issuedAt: Date) {
@@ -702,6 +704,8 @@ export async function issueCertificate(
     /** Auto-issue on enroll: PDF exists but download/email blocked until unlockAt. */
     locked?: boolean;
     unlockAt?: Date | null;
+    /** Date printed on the PDF as issue + completion date (may be in the future for locked certs). */
+    printedDate?: Date | null;
   }
 ) {
   if (!canManageCerts(actor.role)) throw new Error("Unauthorized");
@@ -818,7 +822,9 @@ export async function issueCertificate(
     .from(studentCourses)
     .where(eq(studentCourses.id, enrollmentId))
     .limit(1);
-  if (enrollmentRow?.completedAt) {
+  if (input.printedDate) {
+    completionDate = formatIssueDate(input.printedDate);
+  } else if (enrollmentRow?.completedAt) {
     completionDate = formatIssueDate(enrollmentRow.completedAt);
   } else if (input.issuedAt) {
     completionDate = formatIssueDate(input.issuedAt);
@@ -863,7 +869,7 @@ export async function issueCertificate(
       domain,
       orgName: orgName ?? "LMS Classes",
       certificateNumber,
-      issueDate: formatIssueDate(issuedAt),
+      issueDate: formatIssueDate(input.printedDate ?? issuedAt),
       completionDate,
       verifyUrl,
     };
@@ -925,7 +931,10 @@ export async function issueCertificate(
 
   if (!cert) throw new Error("Failed to issue certificate");
 
-  await markEnrollmentCertificateIssued(enrollmentId!, issuedAt);
+  // A locked certificate is only a prepared copy: the course counts as completed once it unlocks.
+  if (!isLocked) {
+    await markEnrollmentCertificateIssued(enrollmentId!, issuedAt);
+  }
 
   let emailError: string | undefined;
   // Locked auto-issue certs: email only after unlock (course duration complete)
@@ -1233,6 +1242,9 @@ export async function listIssuedCertificates(
 
 export async function getCertificatePdfBuffer(actor: CertActor, certificateId: string) {
   const cert = await getCertificateForActor(actor, certificateId);
+  if (cert.isRevoked && actor.role === "student") {
+    throw new Error("This certificate has been revoked.");
+  }
   if (cert.isLocked && actor.role === "student") {
     const when = cert.unlockAt
       ? ` until ${cert.unlockAt.toISOString().slice(0, 10)}`
@@ -1316,17 +1328,47 @@ export async function unlockCertificateAndEmail(certificateId: string): Promise<
   const now = new Date();
   if (cert.unlockAt && now.getTime() < cert.unlockAt.getTime()) return false;
 
+  // Do not release (or email) a certificate whose enrollment or student is no longer in good standing.
+  if (cert.enrollmentId) {
+    const [enrollment] = await db
+      .select({ isActive: studentCourses.isActive, status: studentCourses.status })
+      .from(studentCourses)
+      .where(eq(studentCourses.id, cert.enrollmentId))
+      .limit(1);
+    if (
+      !enrollment ||
+      !enrollment.isActive ||
+      enrollment.status === "revoked" ||
+      enrollment.status === "expired" ||
+      enrollment.status === "paused"
+    ) {
+      return false;
+    }
+  }
+  const [owner] = await db
+    .select({ isActive: users.isActive, deletedAt: users.deletedAt })
+    .from(users)
+    .where(eq(users.id, cert.studentId))
+    .limit(1);
+  if (!owner || owner.deletedAt || owner.isActive === false) return false;
+
+  // The certificate is dated on the day the course was completed, not the day the cron ran.
+  const completedOn = cert.unlockAt ?? now;
   const claimed = await db
     .update(issuedCertificates)
     .set({
       isLocked: false,
       unlockedAt: now,
+      issuedAt: completedOn,
     })
     .where(
       and(eq(issuedCertificates.id, certificateId), eq(issuedCertificates.isLocked, true))
     )
     .returning();
   if (claimed.length === 0) return false;
+  if (cert.enrollmentId) {
+    await markEnrollmentCertificateIssued(cert.enrollmentId, completedOn);
+  }
 
   const [student] = await db
     .select({ name: users.name, email: users.email })
@@ -1419,6 +1461,21 @@ export async function checkAndAutoIssueForEnrollment(enrollmentId: string) {
     return false;
   }
 
+  // An admin revoked this student's certificate for the course: never re-issue it automatically.
+  const [revoked] = await db
+    .select({ id: issuedCertificates.id })
+    .from(issuedCertificates)
+    .where(
+      and(
+        eq(issuedCertificates.studentId, enrollment.studentId),
+        eq(issuedCertificates.courseId, courseId),
+        eq(issuedCertificates.courseType, courseType),
+        eq(issuedCertificates.isRevoked, true)
+      )
+    )
+    .limit(1);
+  if (revoked) return false;
+
   const templates = await findAutoIssueTemplatesForCourse(courseId, courseType);
   const template = selectAutoIssueTemplate(
     templates,
@@ -1436,6 +1493,7 @@ export async function checkAndAutoIssueForEnrollment(enrollmentId: string) {
 
   const alreadyEligible = isCertificateAutoEligible(eligibility);
   const enrolledAt = enrollment.enrolledAt ? new Date(enrollment.enrolledAt) : new Date();
+  const completionDay = getCertificateEligibleAt(eligibility) ?? enrolledAt;
 
   try {
     await issueCertificate(actor, {
@@ -1444,7 +1502,9 @@ export async function checkAndAutoIssueForEnrollment(enrollmentId: string) {
       courseId,
       courseType,
       enrollmentId,
-      issuedAt: enrolledAt,
+      // Dated on the completion day (course duration / batch end), not the enrollment day.
+      issuedAt: alreadyEligible ? completionDay : undefined,
+      printedDate: completionDay,
       locked: !alreadyEligible,
       unlockAt,
     });
@@ -1679,7 +1739,7 @@ export async function listEnrolledStudentsForCourse(
       .from(batches)
       .where(inArray(batches.id, batchIds));
     for (const b of batchRows) {
-      batchEndById.set(b.id, b.endDate ? new Date(b.endDate) : null);
+      batchEndById.set(b.id, b.endDate ? endOfIstDay(b.endDate) : null);
     }
   }
 

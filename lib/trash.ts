@@ -1,4 +1,4 @@
-import { isNull, isNotNull, lt, and, eq, or, inArray } from "drizzle-orm";
+import { isNull, isNotNull, lt, and, eq, or, inArray, notInArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   organisations,
@@ -44,13 +44,46 @@ export function trashCutoffDate(): Date {
   return cutoff;
 }
 
-async function deleteClassRecordingRows(ids: string[]) {
+async function deleteClassRecordingRows(ids: string[], opts?: { liveClassIdsBeingDeleted?: string[] }) {
   if (ids.length === 0) return;
   const rows = await db
     .select({ id: classRecordings.id, videoUrl: classRecordings.videoUrl })
     .from(classRecordings)
     .where(inArray(classRecordings.id, ids));
-  await Promise.all(rows.map((row) => deleteGcsObjectIfExists(row.videoUrl)));
+  const urls = Array.from(new Set(rows.map((row) => row.videoUrl).filter(Boolean)));
+  // A live-class recording and its "Recording Classes" copy share one stored video: only remove
+  // the file when no live class and no other recording row still points at it.
+  const stillUsed = new Set<string>();
+  if (urls.length > 0) {
+    const [byClass, byOtherRow] = await Promise.all([
+      db
+        .select({
+          a: liveClasses.recordingUrl,
+          b: liveClasses.recordingUrlB,
+          c: liveClasses.recordingUrlC,
+        })
+        .from(liveClasses)
+        .where(
+          and(
+            opts?.liveClassIdsBeingDeleted?.length
+              ? notInArray(liveClasses.id, opts.liveClassIdsBeingDeleted)
+              : undefined,
+            or(
+              inArray(liveClasses.recordingUrl, urls),
+              inArray(liveClasses.recordingUrlB, urls),
+              inArray(liveClasses.recordingUrlC, urls)
+            )
+          )
+        ),
+      db
+        .select({ videoUrl: classRecordings.videoUrl })
+        .from(classRecordings)
+        .where(and(inArray(classRecordings.videoUrl, urls), notInArray(classRecordings.id, ids))),
+    ]);
+    for (const row of byClass) for (const u of [row.a, row.b, row.c]) if (u) stillUsed.add(u);
+    for (const row of byOtherRow) stillUsed.add(row.videoUrl);
+  }
+  await Promise.all(urls.filter((u) => !stillUsed.has(u)).map((u) => deleteGcsObjectIfExists(u)));
   await db.delete(classRecordings).where(inArray(classRecordings.id, ids));
 }
 
@@ -90,7 +123,8 @@ async function hardDeleteBatches(batchIds: string[]) {
         .select({ id: classRecordings.id })
         .from(classRecordings)
         .where(inArray(classRecordings.batchId, batchIds))
-    ).map((r) => r.id)
+    ).map((r) => r.id),
+    { liveClassIdsBeingDeleted: classIds }
   );
   await db.delete(liveClasses).where(inArray(liveClasses.batchId, batchIds));
   // Keep batchEndDate eligibility stable: freeze by leaving a snapshot is hard;

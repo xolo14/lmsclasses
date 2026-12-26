@@ -18,7 +18,10 @@ export async function GET(request: Request) {
     courseTypeParam === "live" || courseTypeParam === "record" ? courseTypeParam : undefined;
   const status = searchParams.get("status") as EnrollmentStatus | null;
   const accessType = searchParams.get("accessType") as EnrollmentAccessType | null;
-  const limit = Math.min(parseInt(searchParams.get("limit") ?? "100", 10), 500);
+  const parsedLimit = parseInt(searchParams.get("limit") ?? "100", 10);
+  const limit = Math.min(Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 100, 500);
+  const parsedOffset = parseInt(searchParams.get("offset") ?? "0", 10);
+  const offset = Number.isFinite(parsedOffset) && parsedOffset > 0 ? parsedOffset : 0;
 
   let orgId = searchParams.get("orgId") ?? undefined;
   if (session!.user.role === "org_admin") {
@@ -29,15 +32,19 @@ export async function GET(request: Request) {
     orgId = resolved;
   }
 
-  const rows = await listEnrollmentsForAdmin({
+  // Fetch one extra row to learn whether another page exists.
+  const fetched = await listEnrollmentsForAdmin({
     studentId,
     orgId,
     courseId,
     courseType,
     status: status ?? undefined,
     accessType: accessType ?? undefined,
-    limit,
+    limit: limit + 1,
+    offset,
   });
+  const hasNextPage = fetched.length > limit;
+  const rows = hasNextPage ? fetched.slice(0, limit) : fetched;
 
   const data = rows.map((r) => {
     const isLive = Boolean(r.enrollment.liveCourseId);
@@ -73,5 +80,9 @@ export async function GET(request: Request) {
     };
   });
 
-  return NextResponse.json({ data });
+  return NextResponse.json({
+    data,
+    hasNextPage,
+    nextOffset: hasNextPage ? offset + limit : null,
+  });
 }
